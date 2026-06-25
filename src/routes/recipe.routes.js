@@ -1,0 +1,25 @@
+const express = require('express');
+const {
+  createRecipe,
+  deleteRecipe,
+  getRecipeById,
+  getRecipes,
+  likeRecipe,
+  unlikeRecipe,
+  updateRecipe,
+} = require('../controllers/recipe.controller');
+const { protect } = require('../middleware/auth.middleware');
+
+const router = express.Router();
+
+router.use(protect);
+
+router.get('/', getRecipes);
+router.post('/', createRecipe);
+router.get('/:id', getRecipeById);
+router.put('/:id', updateRecipe);
+router.delete('/:id', deleteRecipe);
+router.post('/:id/like', likeRecipe);
+router.delete('/:id/like', unlikeRecipe);
+
+module.exports = router;

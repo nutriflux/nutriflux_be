@@ -1,0 +1,29 @@
+const mongoose = require('mongoose');
+
+const followSchema = new mongoose.Schema(
+  {
+    follower: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+    },
+    following: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      required: true,
+      validate: {
+        validator(value) {
+          return !this.follower || value.toString() !== this.follower.toString();
+        },
+        message: 'User cannot follow themselves',
+      },
+    },
+  },
+  {
+    timestamps: true,
+  }
+);
+
+followSchema.index({ follower: 1, following: 1 }, { unique: true });
+
+module.exports = mongoose.model('Follow', followSchema);

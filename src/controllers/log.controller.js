@@ -1,0 +1,238 @@
+const DailyLog = require('../models/DailyLog');
+const FoodProduct = require('../models/FoodProduct');
+const NutritionGoal = require('../models/NutritionGoal');
+const Recipe = require('../models/Recipe');
+const asyncHandler = require('../utils/asyncHandler');
+const { productAccessFilter, recipeAccessFilter } = require('../utils/accessFilters');
+const { normalizeDate } = require('../utils/date');
+const { calculateFromPer100, roundNutrition, sumNutrition } = require('../utils/nutrition');
+const {
+  createError,
+  ensurePositiveNumber,
+  requireFields,
+} = require('../utils/validation');
+
+const emptyLog = (userId, date) => ({
+  user: userId,
+  date,
+  meals: [],
+  totalCalories: 0,
+  totalProtein: 0,
+  totalCarbs: 0,
+  totalFat: 0,
+});
+
+const recalculateDailyLog = (log) => {
+  const items = log.meals.flatMap((meal) => meal.items || []);
+  const totals = sumNutrition(items);
+
+  log.totalCalories = totals.calories;
+  log.totalProtein = totals.protein;
+  log.totalCarbs = totals.carbs;
+  log.totalFat = totals.fat;
+};
+
+const findLogForDate = (userId, date) => DailyLog.findOne({ user: userId, date });
+
+const getTodayLog = asyncHandler(async (req, res) => {
+  const date = normalizeDate();
+  const log = await findLogForDate(req.user._id, date);
+
+  res.json({ log: log || emptyLog(req.user._id, date) });
+});
+
+const getLog = asyncHandler(async (req, res) => {
+  const date = normalizeDate(req.query.date || new Date());
+  const log = await findLogForDate(req.user._id, date);
+
+  res.json({ log: log || emptyLog(req.user._id, date) });
+});
+
+const buildProductLogItem = async ({ productId, quantity, unitType }, userId) => {
+  requireFields({ productId, quantity }, ['productId', 'quantity']);
+  ensurePositiveNumber(quantity, 'quantity');
+
+  const product = await FoodProduct.findOne({
+    _id: productId,
+    ...productAccessFilter(userId),
+  });
+
+  if (!product) {
+    throw createError('Product not found', 404);
+  }
+
+  const nutrition = calculateFromPer100(product, quantity);
+
+  return {
+    itemType: 'product',
+    product: product._id,
+    nameSnapshot: product.name,
+    quantity,
+    unitType: unitType || product.unitType || 'g',
+    calories: nutrition.calories,
+    protein: nutrition.protein,
+    carbs: nutrition.carbs,
+    fat: nutrition.fat,
+  };
+};
+
+const buildRecipeLogItem = async ({ recipeId, quantity, unitType }, userId) => {
+  requireFields({ recipeId, quantity }, ['recipeId', 'quantity']);
+  ensurePositiveNumber(quantity, 'quantity');
+
+  const recipe = await Recipe.findOne({
+    _id: recipeId,
+    ...recipeAccessFilter(userId),
+  });
+
+  if (!recipe) {
+    throw createError('Recipe not found', 404);
+  }
+
+  const servings = recipe.servings || 1;
+  const factor = quantity / servings;
+
+  return {
+    itemType: 'recipe',
+    recipe: recipe._id,
+    nameSnapshot: recipe.name,
+    quantity,
+    unitType: unitType || 'serving',
+    calories: roundNutrition(recipe.totalCalories * factor),
+    protein: roundNutrition(recipe.totalProtein * factor),
+    carbs: roundNutrition(recipe.totalCarbs * factor),
+    fat: roundNutrition(recipe.totalFat * factor),
+  };
+};
+
+const addLogItem = asyncHandler(async (req, res) => {
+  requireFields(req.body, ['date', 'mealType', 'itemType', 'quantity']);
+
+  const { mealType, itemType } = req.body;
+  const date = normalizeDate(req.body.date);
+
+  if (!['breakfast', 'lunch', 'dinner', 'snack'].includes(mealType)) {
+    throw createError('Invalid mealType', 400);
+  }
+
+  if (!['product', 'recipe'].includes(itemType)) {
+    throw createError('Invalid itemType', 400);
+  }
+
+  const item =
+    itemType === 'product'
+      ? await buildProductLogItem(req.body, req.user._id)
+      : await buildRecipeLogItem(req.body, req.user._id);
+
+  let log = await findLogForDate(req.user._id, date);
+
+  if (!log) {
+    log = new DailyLog({
+      user: req.user._id,
+      date,
+      meals: [],
+    });
+  }
+
+  let meal = log.meals.find((mealEntry) => mealEntry.type === mealType);
+
+  if (!meal) {
+    log.meals.push({ type: mealType, items: [] });
+    meal = log.meals[log.meals.length - 1];
+  }
+
+  meal.items.push(item);
+  recalculateDailyLog(log);
+  await log.save();
+
+  res.status(201).json({
+    message: 'Item added to daily log successfully',
+    log,
+  });
+});
+
+const removeLogItem = asyncHandler(async (req, res) => {
+  const log = await DailyLog.findOne({
+    user: req.user._id,
+    'meals.items._id': req.params.itemId,
+  });
+
+  if (!log) {
+    throw createError('Daily log item not found', 404);
+  }
+
+  let removed = false;
+
+  log.meals.forEach((meal) => {
+    const originalLength = meal.items.length;
+    meal.items = meal.items.filter(
+      (item) => item._id.toString() !== req.params.itemId
+    );
+
+    if (meal.items.length !== originalLength) {
+      removed = true;
+    }
+  });
+
+  if (!removed) {
+    throw createError('Daily log item not found', 404);
+  }
+
+  recalculateDailyLog(log);
+  await log.save();
+
+  res.json({
+    message: 'Item removed from daily log successfully',
+    log,
+  });
+});
+
+const getProgress = asyncHandler(async (req, res) => {
+  const date = normalizeDate(req.query.date || new Date());
+  const [log, nutritionGoal] = await Promise.all([
+    findLogForDate(req.user._id, date),
+    NutritionGoal.findOne({ user: req.user._id }),
+  ]);
+
+  const dailyLog = log || emptyLog(req.user._id, date);
+  const totals = {
+    calories: dailyLog.totalCalories,
+    protein: dailyLog.totalProtein,
+    carbs: dailyLog.totalCarbs,
+    fat: dailyLog.totalFat,
+  };
+
+  const remaining = nutritionGoal
+    ? {
+        calories: roundNutrition(nutritionGoal.dailyCalories - totals.calories),
+        protein: roundNutrition(nutritionGoal.proteinGrams - totals.protein),
+        carbs: roundNutrition(nutritionGoal.carbsGrams - totals.carbs),
+        fat: roundNutrition(nutritionGoal.fatGrams - totals.fat),
+      }
+    : null;
+
+  const percentageProgress = nutritionGoal
+    ? {
+        calories: roundNutrition((totals.calories / nutritionGoal.dailyCalories) * 100),
+        protein: roundNutrition((totals.protein / nutritionGoal.proteinGrams) * 100),
+        carbs: roundNutrition((totals.carbs / nutritionGoal.carbsGrams) * 100),
+        fat: roundNutrition((totals.fat / nutritionGoal.fatGrams) * 100),
+      }
+    : null;
+
+  res.json({
+    date,
+    totals,
+    nutritionGoal,
+    remaining,
+    percentageProgress,
+  });
+});
+
+module.exports = {
+  addLogItem,
+  getLog,
+  getProgress,
+  getTodayLog,
+  removeLogItem,
+};

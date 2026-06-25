@@ -1,6 +1,6 @@
 # NutriFlux Backend
 
-Minimalni Node.js/Express backend za NutriFlux aplikaciju, spreman za lokalno pokretanje i Render Web Service deploy.
+Node.js/Express backend za NutriFlux aplikaciju sa MongoDB Atlas/Mongoose bazom i JWT autentifikacijom.
 
 ## Lokalno pokretanje
 
@@ -29,10 +29,203 @@ JWT_SECRET
 NODE_ENV
 ```
 
-## Test rute
+## Endpointi
+
+Javne rute:
 
 ```text
-GET /api/health
+GET  /api/health
 POST /api/auth/register
 POST /api/auth/login
+```
+
+Zaštićene rute koriste header:
+
+```text
+Authorization: Bearer <token>
+```
+
+Profile:
+
+```text
+GET  /api/profile/me
+PUT  /api/profile/body
+POST /api/profile/goal/calculate
+PUT  /api/profile/goal
+```
+
+Products:
+
+```text
+GET  /api/products?search=rice
+POST /api/products
+GET  /api/products/:id
+```
+
+Recipes:
+
+```text
+GET    /api/recipes?search=salad
+GET    /api/recipes?mine=true
+POST   /api/recipes
+GET    /api/recipes/:id
+PUT    /api/recipes/:id
+DELETE /api/recipes/:id
+POST   /api/recipes/:id/like
+DELETE /api/recipes/:id/like
+```
+
+Daily logs:
+
+```text
+GET    /api/logs/today
+GET    /api/logs?date=2026-06-25
+POST   /api/logs/items
+DELETE /api/logs/items/:itemId
+GET    /api/logs/progress?date=2026-06-25
+```
+
+Social:
+
+```text
+GET    /api/social/users?search=test
+POST   /api/social/follow/:userId
+DELETE /api/social/follow/:userId
+GET    /api/social/following
+GET    /api/social/followers
+```
+
+Collections:
+
+```text
+POST   /api/collections
+GET    /api/collections
+GET    /api/collections/:id
+POST   /api/collections/:id/recipes/:recipeId
+DELETE /api/collections/:id/recipes/:recipeId
+DELETE /api/collections/:id
+```
+
+## Curl primjeri
+
+Postavi bazni URL:
+
+```bash
+API_URL=http://localhost:5000
+```
+
+Register:
+
+```bash
+curl -X POST "$API_URL/api/auth/register" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Test User",
+    "email": "test@example.com",
+    "password": "test12345"
+  }'
+```
+
+Login:
+
+```bash
+curl -X POST "$API_URL/api/auth/login" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "email": "test@example.com",
+    "password": "test12345"
+  }'
+```
+
+Sačuvaj token iz login odgovora:
+
+```bash
+TOKEN=eyJhbGciOi...
+```
+
+Create body profile:
+
+```bash
+curl -X PUT "$API_URL/api/profile/body" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "heightCm": 180,
+    "weightKg": 82,
+    "targetWeightKg": 78,
+    "age": 30,
+    "gender": "male",
+    "activityLevel": "moderate",
+    "goalType": "lose_weight",
+    "weeklyWeightChangeKg": 0.5
+  }'
+```
+
+Calculate nutrition goal:
+
+```bash
+curl -X POST "$API_URL/api/profile/goal/calculate" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+Create product:
+
+```bash
+curl -X POST "$API_URL/api/products" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Banana",
+    "caloriesPer100": 89,
+    "proteinPer100": 1.1,
+    "carbsPer100": 22.8,
+    "fatPer100": 0.3,
+    "unitType": "g"
+  }'
+```
+
+Create recipe:
+
+```bash
+PRODUCT_ID=replace_with_product_id
+
+curl -X POST "$API_URL/api/recipes" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Simple banana snack",
+    "description": "Quick snack",
+    "servings": 1,
+    "visibility": "private",
+    "ingredients": [
+      {
+        "product": "'"$PRODUCT_ID"'",
+        "quantity": 120,
+        "unitType": "g"
+      }
+    ]
+  }'
+```
+
+Add product to daily log:
+
+```bash
+curl -X POST "$API_URL/api/logs/items" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "date": "2026-06-25",
+    "mealType": "breakfast",
+    "itemType": "product",
+    "productId": "'"$PRODUCT_ID"'",
+    "quantity": 120,
+    "unitType": "g"
+  }'
+```
+
+Get progress:
+
+```bash
+curl "$API_URL/api/logs/progress?date=2026-06-25" \
+  -H "Authorization: Bearer $TOKEN"
 ```
