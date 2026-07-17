@@ -3,7 +3,7 @@ const mongoose = require('mongoose');
 const dailyLogItemSchema = new mongoose.Schema({
   itemType: {
     type: String,
-    enum: ['product', 'recipe'],
+    enum: ['product', 'recipe', 'snapshot'],
     required: true,
   },
   product: {
@@ -42,6 +42,10 @@ const dailyLogItemSchema = new mongoose.Schema({
   fat: {
     type: Number,
     required: true,
+  },
+  isCustom: {
+    type: Boolean,
+    default: false,
   },
 });
 

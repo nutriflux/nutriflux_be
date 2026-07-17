@@ -5,6 +5,7 @@ const Recipe = require('../models/Recipe');
 const asyncHandler = require('../utils/asyncHandler');
 const { productAccessFilter, recipeAccessFilter } = require('../utils/accessFilters');
 const { normalizeDate } = require('../utils/date');
+const { buildSnapshotLogItem } = require('../utils/logItem');
 const { calculateFromPer100, roundNutrition, sumNutrition } = require('../utils/nutrition');
 const {
   createError,
@@ -115,14 +116,16 @@ const addLogItem = asyncHandler(async (req, res) => {
     throw createError('Invalid mealType', 400);
   }
 
-  if (!['product', 'recipe'].includes(itemType)) {
+  if (!['product', 'recipe', 'snapshot'].includes(itemType)) {
     throw createError('Invalid itemType', 400);
   }
 
   const item =
     itemType === 'product'
       ? await buildProductLogItem(req.body, req.user._id)
-      : await buildRecipeLogItem(req.body, req.user._id);
+      : itemType === 'recipe'
+        ? await buildRecipeLogItem(req.body, req.user._id)
+        : buildSnapshotLogItem(req.body);
 
   let log = await findLogForDate(req.user._id, date);
 

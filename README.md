@@ -247,6 +247,28 @@ curl -X POST "$API_URL/api/logs/items" \
   }'
 ```
 
+Add a fallback/custom product snapshot to the daily log (without a saved
+`FoodProduct` ID):
+
+```bash
+curl -X POST "$API_URL/api/logs/items" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "date": "2026-06-25",
+    "mealType": "snack",
+    "itemType": "snapshot",
+    "name": "Jabuka",
+    "quantity": 180,
+    "unitType": "g",
+    "calories": 95,
+    "protein": 0.5,
+    "carbs": 25,
+    "fat": 0.3,
+    "isCustom": false
+  }'
+```
+
 Get progress:
 
 ```bash

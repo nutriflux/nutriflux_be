@@ -3,7 +3,9 @@ const assert = require('node:assert/strict');
 
 const {
   ensureEmail,
+  ensureNonNegativeNumber,
   ensureNumberBetween,
+  ensurePositiveNumber,
   ensureString,
 } = require('../src/utils/validation');
 
@@ -35,5 +37,13 @@ test('ensureNumberBetween rejects non-finite and out-of-range values', () => {
   assert.throws(
     () => ensureNumberBetween(10, 'weightKg', 30, 350),
     /between 30 and 350/
+  );
+});
+
+test('positive and non-negative validators reject non-finite values', () => {
+  assert.throws(() => ensurePositiveNumber(Infinity, 'quantity'), /positive/);
+  assert.throws(
+    () => ensureNonNegativeNumber(Infinity, 'calories'),
+    /non-negative/
   );
 });

@@ -16,13 +16,13 @@ const requireFields = (body, fields) => {
 };
 
 const ensurePositiveNumber = (value, fieldName) => {
-  if (typeof value !== 'number' || Number.isNaN(value) || value <= 0) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
     throw createError(`${fieldName} must be a positive number`, 400);
   }
 };
 
 const ensureNonNegativeNumber = (value, fieldName) => {
-  if (typeof value !== 'number' || Number.isNaN(value) || value < 0) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
     throw createError(`${fieldName} must be a non-negative number`, 400);
   }
 };
