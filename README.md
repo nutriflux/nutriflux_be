@@ -27,7 +27,13 @@ Potrebne environment varijable:
 MONGODB_URI
 JWT_SECRET
 NODE_ENV
+OPEN_FOOD_FACTS_USER_AGENT
 ```
+
+`OPEN_FOOD_FACTS_USER_AGENT` treba identificirati aplikaciju i sadržati kontakt,
+na primjer `NutriFlux/1.0 (kontakt@example.com)`. URL Search-a-licious servisa
+ima podrazumijevanu vrijednost, ali se može promijeniti kroz
+`OPEN_FOOD_FACTS_SEARCH_URL`.
 
 Backend sluša na `0.0.0.0` po defaultu, pa mu uređaj na istoj lokalnoj mreži
 može pristupiti preko IP adrese računara.
@@ -61,9 +67,17 @@ Products:
 
 ```text
 GET  /api/products?search=rice
+GET  /api/products/popular?limit=12
+GET  /api/products/search?q=plazma%20keks
 POST /api/products
 GET  /api/products/:id
 ```
+
+`/api/products/search` prvo pretražuje javne i korisnikove proizvode u MongoDB,
+zatim poštujući rate limit dopunjava rezultate kroz Open Food Facts
+Search-a-licious. Potpuni vanjski rezultati se keširaju kao javni proizvodi u
+MongoDB. Pri pokretanju servera idempotentno se seeduje 30 često korištenih
+regionalnih namirnica.
 
 Recipes:
 
@@ -206,6 +220,13 @@ curl -X POST "$API_URL/api/products" \
     "fatPer100": 0.3,
     "unitType": "g"
   }'
+```
+
+Search the combined catalog:
+
+```bash
+curl "$API_URL/api/products/search?q=plazma%20keks" \
+  -H "Authorization: Bearer $TOKEN"
 ```
 
 Create recipe:

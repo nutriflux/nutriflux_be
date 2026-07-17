@@ -1,0 +1,218 @@
+const { roundNutrition } = require('../utils/nutrition');
+const { normalizeSearchText } = require('../utils/productSearch');
+
+class ExternalFoodSearchError extends Error {
+  constructor(message, code = 'unavailable') {
+    super(message);
+    this.name = 'ExternalFoodSearchError';
+    this.code = code;
+  }
+}
+
+class OpenFoodFactsService {
+  constructor({
+    fetchImpl = global.fetch,
+    baseUrl =
+      process.env.OPEN_FOOD_FACTS_SEARCH_URL ||
+      'https://search.openfoodfacts.org',
+    userAgent =
+      process.env.OPEN_FOOD_FACTS_USER_AGENT ||
+      'NutriFlux/1.0 (development)',
+    timeoutMs = 8000,
+    cacheTtlMs = 15 * 60 * 1000,
+    minRequestIntervalMs = 6500,
+    now = () => Date.now(),
+  } = {}) {
+    this.fetchImpl = fetchImpl;
+    this.baseUrl = baseUrl;
+    this.userAgent = userAgent;
+    this.timeoutMs = timeoutMs;
+    this.cacheTtlMs = cacheTtlMs;
+    this.minRequestIntervalMs = minRequestIntervalMs;
+    this.now = now;
+    this.cache = new Map();
+    this.lastRequestAt = 0;
+  }
+
+  async search(query, { limit = 8 } = {}) {
+    const normalizedQuery = normalizeSearchText(query);
+    if (normalizedQuery.length < 2) {
+      return [];
+    }
+
+    const safeLimit = Math.min(Math.max(limit, 1), 12);
+    const cacheKey = `${normalizedQuery}:${safeLimit}`;
+    const cached = this.cache.get(cacheKey);
+    const now = this.now();
+
+    if (cached && cached.expiresAt > now) {
+      return cached.products;
+    }
+
+    if (
+      this.lastRequestAt > 0 &&
+      now - this.lastRequestAt < this.minRequestIntervalMs
+    ) {
+      throw new ExternalFoodSearchError(
+        'Open Food Facts search is locally rate limited',
+        'rate_limited'
+      );
+    }
+
+    this.lastRequestAt = now;
+    const url = new URL('/search', this.baseUrl);
+    url.searchParams.set('q', escapeLuceneQuery(query.trim()));
+    url.searchParams.set('page_size', safeLimit.toString());
+    url.searchParams.set('langs', 'bs,sr,hr,en');
+    url.searchParams.set('boost_phrase', 'true');
+    url.searchParams.set(
+      'fields',
+      [
+        'code',
+        'product_name',
+        'brands',
+        'categories',
+        'nutriments',
+        'image_front_small_url',
+      ].join(',')
+    );
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
+
+    try {
+      const response = await this.fetchImpl(url, {
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': this.userAgent,
+        },
+        signal: controller.signal,
+      });
+
+      if (!response.ok) {
+        throw new ExternalFoodSearchError(
+          `Open Food Facts returned HTTP ${response.status}`,
+          response.status === 429 ? 'rate_limited' : 'unavailable'
+        );
+      }
+
+      const payload = await response.json();
+      const hits = Array.isArray(payload.hits) ? payload.hits : [];
+      const products = hits.map(mapOpenFoodFactsHit).filter(Boolean);
+
+      this._storeCache(cacheKey, products, now);
+      return products;
+    } catch (error) {
+      if (error instanceof ExternalFoodSearchError) {
+        throw error;
+      }
+
+      throw new ExternalFoodSearchError(
+        error.name === 'AbortError'
+          ? 'Open Food Facts request timed out'
+          : 'Open Food Facts request failed'
+      );
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  _storeCache(key, products, now) {
+    if (this.cache.size >= 200) {
+      const oldestKey = this.cache.keys().next().value;
+      this.cache.delete(oldestKey);
+    }
+
+    this.cache.set(key, {
+      products,
+      expiresAt: now + this.cacheTtlMs,
+    });
+  }
+}
+
+const mapOpenFoodFactsHit = (hit) => {
+  if (!hit || typeof hit !== 'object') {
+    return null;
+  }
+
+  const externalId = stringValue(hit.code);
+  const name = localizedString(hit.product_name);
+  const nutriments = hit.nutriments;
+  if (!externalId || !name || !nutriments || typeof nutriments !== 'object') {
+    return null;
+  }
+
+  const caloriesPer100 = nutritionNumber(
+    nutriments['energy-kcal_100g'] ?? nutriments['energy-kcal']
+  );
+  const proteinPer100 = nutritionNumber(nutriments.proteins_100g);
+  const carbsPer100 = nutritionNumber(nutriments.carbohydrates_100g);
+  const fatPer100 = nutritionNumber(nutriments.fat_100g);
+
+  if (
+    caloriesPer100 === null ||
+    proteinPer100 === null ||
+    carbsPer100 === null ||
+    fatPer100 === null
+  ) {
+    return null;
+  }
+
+  return {
+    externalId,
+    barcode: externalId,
+    name,
+    brand: listOrString(hit.brands),
+    category: listOrString(hit.categories) || 'Brendirani proizvod',
+    imageUrl: stringValue(hit.image_front_small_url),
+    caloriesPer100,
+    proteinPer100,
+    carbsPer100,
+    fatPer100,
+    unitType: 'g',
+  };
+};
+
+const nutritionNumber = (value) => {
+  const number = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(number) && number >= 0 ? roundNutrition(number) : null;
+};
+
+const stringValue = (value) =>
+  typeof value === 'string' && value.trim() ? value.trim() : undefined;
+
+const localizedString = (value) => {
+  if (typeof value === 'string') {
+    return stringValue(value);
+  }
+
+  if (!value || typeof value !== 'object') {
+    return undefined;
+  }
+
+  return (
+    stringValue(value.bs) ||
+    stringValue(value.sr) ||
+    stringValue(value.hr) ||
+    stringValue(value.en) ||
+    Object.values(value).map(stringValue).find(Boolean)
+  );
+};
+
+const listOrString = (value) => {
+  if (Array.isArray(value)) {
+    return value.map(stringValue).filter(Boolean).join(', ') || undefined;
+  }
+
+  return stringValue(value);
+};
+
+const escapeLuceneQuery = (value) =>
+  value.replace(/([+\-&|!(){}[\]^"~*?:\\/])/g, '\\$1');
+
+module.exports = {
+  ExternalFoodSearchError,
+  OpenFoodFactsService,
+  escapeLuceneQuery,
+  mapOpenFoodFactsHit,
+};

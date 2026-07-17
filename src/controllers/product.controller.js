@@ -1,11 +1,23 @@
 const FoodProduct = require('../models/FoodProduct');
+const {
+  ExternalFoodSearchError,
+  OpenFoodFactsService,
+} = require('../services/openFoodFacts.service');
 const asyncHandler = require('../utils/asyncHandler');
 const { productAccessFilter } = require('../utils/accessFilters');
 const {
+  buildSearchTerms,
+  escapeRegex,
+  normalizeSearchText,
+} = require('../utils/productSearch');
+const {
   createError,
   ensureNonNegativeNumber,
+  ensureString,
   requireFields,
 } = require('../utils/validation');
+
+const openFoodFactsService = new OpenFoodFactsService();
 
 const getProducts = asyncHandler(async (req, res) => {
   const { search } = req.query;
@@ -15,12 +27,75 @@ const getProducts = asyncHandler(async (req, res) => {
     filters.push({ name: { $regex: search, $options: 'i' } });
   }
 
-  // TODO: extend this endpoint with OpenFoodFacts/USDA product search.
   const products = await FoodProduct.find({ $and: filters })
-    .sort({ name: 1 })
+    .sort({ popularityScore: -1, name: 1 })
     .limit(100);
 
   res.json({ products });
+});
+
+const getPopularProducts = asyncHandler(async (req, res) => {
+  const requestedLimit = Number.parseInt(req.query.limit, 10);
+  const limit = Number.isFinite(requestedLimit)
+    ? Math.min(Math.max(requestedLimit, 1), 30)
+    : 12;
+  const products = await FoodProduct.find(productAccessFilter(req.user._id))
+    .sort({ popularityScore: -1, name: 1 })
+    .limit(limit);
+
+  res.json({ products: products.map(serializeProduct) });
+});
+
+const searchProducts = asyncHandler(async (req, res) => {
+  const query = ensureString(req.query.q, 'q', {
+    minLength: 2,
+    maxLength: 80,
+  });
+  const normalizedQuery = normalizeSearchText(query);
+  const originalPattern = new RegExp(escapeRegex(query), 'i');
+  const normalizedPattern = new RegExp(escapeRegex(normalizedQuery), 'i');
+  const accessFilter = productAccessFilter(req.user._id);
+
+  const localProducts = await FoodProduct.find({
+    $and: [
+      accessFilter,
+      {
+        $or: [
+          { name: originalPattern },
+          { aliases: originalPattern },
+          { brand: originalPattern },
+          { searchTerms: normalizedPattern },
+        ],
+      },
+    ],
+  })
+    .sort({ popularityScore: -1, name: 1 })
+    .limit(12);
+
+  let externalProducts = [];
+  let externalStatus = req.query.external === 'false' ? 'skipped' : 'ok';
+
+  if (req.query.external !== 'false') {
+    try {
+      const results = await openFoodFactsService.search(query, { limit: 8 });
+      externalProducts = await cacheExternalProducts(results);
+    } catch (error) {
+      externalStatus =
+        error instanceof ExternalFoodSearchError ? error.code : 'unavailable';
+    }
+  }
+
+  const merged = mergeProducts(localProducts, externalProducts).slice(0, 20);
+
+  res.json({
+    products: merged.map(serializeProduct),
+    meta: {
+      query,
+      localCount: localProducts.length,
+      externalCount: externalProducts.length,
+      externalStatus,
+    },
+  });
 });
 
 const createProduct = asyncHandler(async (req, res) => {
@@ -40,6 +115,9 @@ const createProduct = asyncHandler(async (req, res) => {
     carbsPer100,
     fatPer100,
     unitType,
+    category,
+    brand,
+    aliases,
   } = req.body;
 
   ensureNonNegativeNumber(caloriesPer100, 'caloriesPer100');
@@ -47,9 +125,25 @@ const createProduct = asyncHandler(async (req, res) => {
   ensureNonNegativeNumber(carbsPer100, 'carbsPer100');
   ensureNonNegativeNumber(fatPer100, 'fatPer100');
 
+  const normalizedAliases = Array.isArray(aliases)
+    ? aliases
+        .filter((alias) => typeof alias === 'string')
+        .map((alias) => alias.trim())
+        .filter(Boolean)
+        .slice(0, 20)
+    : [];
   const product = await FoodProduct.create({
     name,
     barcode,
+    category,
+    brand,
+    aliases: normalizedAliases,
+    searchTerms: buildSearchTerms({
+      name,
+      aliases: normalizedAliases,
+      brand,
+      category,
+    }),
     caloriesPer100,
     proteinPer100,
     carbsPer100,
@@ -64,6 +158,71 @@ const createProduct = asyncHandler(async (req, res) => {
     message: 'Product created successfully',
     product,
   });
+});
+
+const cacheExternalProducts = async (products) =>
+  Promise.all(
+    products.map(async (product) => {
+      const existingByBarcode = await FoodProduct.findOne({
+        barcode: product.barcode,
+        isPublic: true,
+      });
+      if (existingByBarcode) {
+        return existingByBarcode;
+      }
+
+      return FoodProduct.findOneAndUpdate(
+        {
+          externalSource: 'open_food_facts',
+          externalId: product.externalId,
+        },
+        {
+          $set: {
+            ...product,
+            aliases: [],
+            searchTerms: buildSearchTerms(product),
+            source: 'external',
+            externalSource: 'open_food_facts',
+            isPublic: true,
+          },
+          $setOnInsert: { popularityScore: 0 },
+        },
+        { upsert: true, new: true, setDefaultsOnInsert: true }
+      );
+    })
+  );
+
+const mergeProducts = (...productGroups) => {
+  const merged = [];
+  const identifiers = new Set();
+
+  productGroups.flat().forEach((product) => {
+    const identifier =
+      product.barcode ||
+      `${normalizeSearchText(product.name)}:${normalizeSearchText(product.brand)}`;
+    if (!identifiers.has(identifier)) {
+      identifiers.add(identifier);
+      merged.push(product);
+    }
+  });
+
+  return merged;
+};
+
+const serializeProduct = (product) => ({
+  id: product._id.toString(),
+  name: product.name,
+  brand: product.brand || null,
+  category: product.category || 'Hrana',
+  barcode: product.barcode || null,
+  imageUrl: product.imageUrl || null,
+  caloriesPer100: product.caloriesPer100,
+  proteinPer100: product.proteinPer100,
+  carbsPer100: product.carbsPer100,
+  fatPer100: product.fatPer100,
+  unitType: product.unitType,
+  source: product.source,
+  provider: product.externalSource || null,
 });
 
 const getProductById = asyncHandler(async (req, res) => {
@@ -83,4 +242,6 @@ module.exports = {
   createProduct,
   getProductById,
   getProducts,
+  getPopularProducts,
+  searchProducts,
 };
