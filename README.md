@@ -29,6 +29,9 @@ JWT_SECRET
 NODE_ENV
 ```
 
+Backend sluša na `0.0.0.0` po defaultu, pa mu uređaj na istoj lokalnoj mreži
+može pristupiti preko IP adrese računara.
+
 ## Endpointi
 
 Javne rute:
@@ -122,9 +125,30 @@ curl -X POST "$API_URL/api/auth/register" \
   -d '{
     "name": "Test User",
     "email": "test@example.com",
-    "password": "test12345"
+    "password": "test12345",
+    "bodyProfile": {
+      "heightCm": 180,
+      "weightKg": 82,
+      "targetWeightKg": 78,
+      "age": 30,
+      "gender": "male",
+      "activityLevel": "moderate",
+      "goalType": "lose_weight",
+      "weeklyWeightChangeKg": 0.5
+    },
+    "nutritionGoal": {
+      "dailyCalories": 2200,
+      "proteinGrams": 147.6,
+      "carbsGrams": 258.05,
+      "fatGrams": 73.8,
+      "goalType": "lose_weight"
+    }
   }'
 ```
+
+Kada su `bodyProfile` i `nutritionGoal` poslani, moraju biti poslani zajedno.
+Uspješna registracija odmah vraća `token` i `user`, pa poseban login poziv nije
+potreban.
 
 Login:
 

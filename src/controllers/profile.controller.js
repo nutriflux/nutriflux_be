@@ -2,6 +2,10 @@ const BodyProfile = require('../models/BodyProfile');
 const NutritionGoal = require('../models/NutritionGoal');
 const asyncHandler = require('../utils/asyncHandler');
 const { calculateNutritionGoal } = require('../utils/nutrition');
+const {
+  validateBodyProfile,
+  validateNutritionGoal,
+} = require('../utils/profileValidation');
 const { createError, requireFields } = require('../utils/validation');
 
 const getProfileMe = asyncHandler(async (req, res) => {
@@ -18,27 +22,13 @@ const getProfileMe = asyncHandler(async (req, res) => {
 });
 
 const upsertBodyProfile = asyncHandler(async (req, res) => {
-  requireFields(req.body, [
-    'heightCm',
-    'weightKg',
-    'age',
-    'gender',
-    'activityLevel',
-    'goalType',
-  ]);
+  const bodyProfileData = validateBodyProfile(req.body);
 
   const bodyProfile = await BodyProfile.findOneAndUpdate(
     { user: req.user._id },
     {
       user: req.user._id,
-      heightCm: req.body.heightCm,
-      weightKg: req.body.weightKg,
-      targetWeightKg: req.body.targetWeightKg,
-      age: req.body.age,
-      gender: req.body.gender,
-      activityLevel: req.body.activityLevel,
-      goalType: req.body.goalType,
-      weeklyWeightChangeKg: req.body.weeklyWeightChangeKg,
+      ...bodyProfileData,
     },
     {
       new: true,
@@ -103,15 +93,19 @@ const upsertNutritionGoal = asyncHandler(async (req, res) => {
     ['dailyCalories', 'proteinGrams', 'carbsGrams', 'fatGrams', 'goalType']
   );
 
+  const nutritionGoalData = validateNutritionGoal({
+    dailyCalories,
+    proteinGrams,
+    carbsGrams,
+    fatGrams,
+    goalType,
+  });
+
   const nutritionGoal = await NutritionGoal.findOneAndUpdate(
     { user: req.user._id },
     {
       user: req.user._id,
-      dailyCalories,
-      proteinGrams,
-      carbsGrams,
-      fatGrams,
-      goalType,
+      ...nutritionGoalData,
     },
     {
       new: true,

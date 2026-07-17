@@ -12,7 +12,7 @@ const socialRoutes = require('./routes/social.routes');
 const app = express();
 
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '100kb' }));
 
 app.use('/api/health', healthRoutes);
 app.use('/api/auth', authRoutes);
@@ -41,7 +41,13 @@ app.use((err, req, res, next) => {
   }
 
   if (err.code === 11000) {
-    return res.status(409).json({ message: 'Duplicate value already exists' });
+    const duplicateField = Object.keys(err.keyPattern || {})[0];
+    const message =
+      duplicateField === 'email'
+        ? 'Nalog sa ovom email adresom već postoji.'
+        : 'Vrijednost već postoji.';
+
+    return res.status(409).json({ message });
   }
 
   const statusCode = err.statusCode || 500;

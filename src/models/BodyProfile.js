@@ -11,17 +11,25 @@ const bodyProfileSchema = new mongoose.Schema(
     heightCm: {
       type: Number,
       required: true,
+      min: 100,
+      max: 250,
     },
     weightKg: {
       type: Number,
       required: true,
+      min: 30,
+      max: 350,
     },
     targetWeightKg: {
       type: Number,
+      min: 30,
+      max: 350,
     },
     age: {
       type: Number,
       required: true,
+      min: 13,
+      max: 120,
     },
     gender: {
       type: String,
@@ -40,6 +48,8 @@ const bodyProfileSchema = new mongoose.Schema(
     },
     weeklyWeightChangeKg: {
       type: Number,
+      min: 0.1,
+      max: 2,
     },
   },
   {
