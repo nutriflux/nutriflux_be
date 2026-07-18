@@ -154,6 +154,59 @@ const addLogItem = asyncHandler(async (req, res) => {
   });
 });
 
+const replaceMealItems = asyncHandler(async (req, res) => {
+  requireFields(req.body, ['date', 'items']);
+
+  const { mealType } = req.params;
+  const { items } = req.body;
+  const date = normalizeDate(req.body.date);
+
+  if (!['breakfast', 'lunch', 'dinner', 'snack'].includes(mealType)) {
+    throw createError('Invalid mealType', 400);
+  }
+  if (!Array.isArray(items)) {
+    throw createError('items must be an array', 400);
+  }
+  if (items.length > 100) {
+    throw createError('A meal cannot contain more than 100 items', 400);
+  }
+
+  const snapshotItems = items.map(buildSnapshotLogItem);
+  let log = await findLogForDate(req.user._id, date);
+
+  if (!log) {
+    log = new DailyLog({
+      user: req.user._id,
+      date,
+      meals: [],
+    });
+  }
+
+  replaceMealItemsInLog(log, mealType, snapshotItems);
+  await log.save();
+
+  res.json({
+    message: 'Meal saved successfully',
+    log,
+  });
+});
+
+const replaceMealItemsInLog = (log, mealType, items) => {
+  const mealIndex = log.meals.findIndex((meal) => meal.type === mealType);
+
+  if (items.length === 0) {
+    if (mealIndex >= 0) {
+      log.meals.splice(mealIndex, 1);
+    }
+  } else if (mealIndex >= 0) {
+    log.meals[mealIndex].items = items;
+  } else {
+    log.meals.push({ type: mealType, items });
+  }
+
+  recalculateDailyLog(log);
+};
+
 const removeLogItem = asyncHandler(async (req, res) => {
   const log = await DailyLog.findOne({
     user: req.user._id,
@@ -238,4 +291,6 @@ module.exports = {
   getProgress,
   getTodayLog,
   removeLogItem,
+  replaceMealItems,
+  replaceMealItemsInLog,
 };

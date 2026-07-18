@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const mongoose = require('mongoose');
 
 const DailyLog = require('../src/models/DailyLog');
+const { replaceMealItemsInLog } = require('../src/controllers/log.controller');
 const { buildSnapshotLogItem } = require('../src/utils/logItem');
 
 const validItem = {
@@ -66,4 +67,58 @@ test('DailyLog schema accepts snapshot items without a FoodProduct id', () => {
 
   assert.equal(log.validateSync(), undefined);
   assert.equal(log.meals[0].items[0].product, undefined);
+});
+
+test('replaceMealItemsInLog replaces one meal and recalculates daily totals', () => {
+  const log = new DailyLog({
+    user: new mongoose.Types.ObjectId(),
+    date: new Date('2026-07-18T00:00:00.000Z'),
+    meals: [
+      {
+        type: 'breakfast',
+        items: [buildSnapshotLogItem(validItem)],
+      },
+      {
+        type: 'dinner',
+        items: [
+          buildSnapshotLogItem({
+            ...validItem,
+            name: 'Banana',
+            calories: 89,
+          }),
+        ],
+      },
+    ],
+  });
+  const replacement = buildSnapshotLogItem({
+    ...validItem,
+    name: 'Zobene pahuljice',
+    calories: 380,
+    protein: 13.2,
+    carbs: 67.7,
+    fat: 6.5,
+  });
+
+  replaceMealItemsInLog(log, 'breakfast', [replacement]);
+
+  assert.equal(log.meals.length, 2);
+  assert.equal(log.meals[0].items[0].nameSnapshot, 'Zobene pahuljice');
+  assert.equal(log.meals[1].items[0].nameSnapshot, 'Banana');
+  assert.equal(log.totalCalories, 469);
+});
+
+test('replaceMealItemsInLog removes an emptied meal and keeps other meals', () => {
+  const log = new DailyLog({
+    user: new mongoose.Types.ObjectId(),
+    date: new Date('2026-07-18T00:00:00.000Z'),
+    meals: [
+      { type: 'breakfast', items: [buildSnapshotLogItem(validItem)] },
+      { type: 'snack', items: [buildSnapshotLogItem(validItem)] },
+    ],
+  });
+
+  replaceMealItemsInLog(log, 'breakfast', []);
+
+  assert.deepEqual(log.meals.map((meal) => meal.type), ['snack']);
+  assert.equal(log.totalCalories, 95.13);
 });

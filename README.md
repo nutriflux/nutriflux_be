@@ -103,10 +103,15 @@ Daily logs:
 ```text
 GET    /api/logs/today
 GET    /api/logs?date=2026-06-25
+PUT    /api/logs/meals/:mealType
 POST   /api/logs/items
 DELETE /api/logs/items/:itemId
 GET    /api/logs/progress?date=2026-06-25
 ```
+
+`PUT /api/logs/meals/:mealType` zamjenjuje sve stavke odabranog obroka u jednom
+zapisu i ponovo računa dnevne nutritivne totale. Flutter editor koristi ovu rutu
+tek nakon što korisnik pritisne `Gotovo`.
 
 Social:
 
