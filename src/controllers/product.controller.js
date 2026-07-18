@@ -98,6 +98,52 @@ const searchProducts = asyncHandler(async (req, res) => {
   });
 });
 
+const getProductByBarcode = asyncHandler(async (req, res) => {
+  const barcode = ensureString(req.params.barcode, 'barcode', {
+    minLength: 8,
+    maxLength: 14,
+  });
+  if (!/^\d{8,14}$/.test(barcode)) {
+    throw createError('Barcode must contain between 8 and 14 digits', 400);
+  }
+
+  const localProduct = await FoodProduct.findOne({
+    barcode,
+    ...productAccessFilter(req.user._id),
+  });
+  if (localProduct) {
+    return res.json({
+      product: serializeProduct(localProduct),
+      meta: { barcode, provider: 'nutriflux' },
+    });
+  }
+
+  let externalProduct;
+  try {
+    externalProduct = await openFoodFactsService.lookupBarcode(barcode);
+  } catch (error) {
+    if (error instanceof ExternalFoodSearchError) {
+      throw createError(
+        error.code === 'rate_limited'
+          ? 'Servis za barkod je trenutno zauzet. Pokušaj ponovo uskoro.'
+          : 'Trenutno ne možemo provjeriti ovaj barkod.',
+        error.code === 'rate_limited' ? 429 : 503
+      );
+    }
+    throw error;
+  }
+
+  if (!externalProduct) {
+    throw createError('Proizvod s ovim barkodom nije pronađen.', 404);
+  }
+
+  const [cachedProduct] = await cacheExternalProducts([externalProduct]);
+  return res.json({
+    product: serializeProduct(cachedProduct),
+    meta: { barcode, provider: 'open_food_facts' },
+  });
+});
+
 const createProduct = asyncHandler(async (req, res) => {
   requireFields(req.body, [
     'name',
@@ -240,6 +286,7 @@ const getProductById = asyncHandler(async (req, res) => {
 
 module.exports = {
   createProduct,
+  getProductByBarcode,
   getProductById,
   getProducts,
   getPopularProducts,

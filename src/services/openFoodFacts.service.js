@@ -15,6 +15,9 @@ class OpenFoodFactsService {
     baseUrl =
       process.env.OPEN_FOOD_FACTS_SEARCH_URL ||
       'https://search.openfoodfacts.org',
+    productBaseUrl =
+      process.env.OPEN_FOOD_FACTS_PRODUCT_URL ||
+      'https://world.openfoodfacts.org',
     userAgent =
       process.env.OPEN_FOOD_FACTS_USER_AGENT ||
       'NutriFlux/1.0 (development)',
@@ -25,12 +28,14 @@ class OpenFoodFactsService {
   } = {}) {
     this.fetchImpl = fetchImpl;
     this.baseUrl = baseUrl;
+    this.productBaseUrl = productBaseUrl;
     this.userAgent = userAgent;
     this.timeoutMs = timeoutMs;
     this.cacheTtlMs = cacheTtlMs;
     this.minRequestIntervalMs = minRequestIntervalMs;
     this.now = now;
     this.cache = new Map();
+    this.barcodeCache = new Map();
     this.lastRequestAt = 0;
   }
 
@@ -117,6 +122,74 @@ class OpenFoodFactsService {
     }
   }
 
+  async lookupBarcode(barcode) {
+    const cached = this.barcodeCache.get(barcode);
+    const now = this.now();
+    if (cached && cached.expiresAt > now) {
+      return cached.product;
+    }
+
+    const url = new URL(`/api/v2/product/${barcode}`, this.productBaseUrl);
+    url.searchParams.set(
+      'fields',
+      [
+        'code',
+        'product_name',
+        'brands',
+        'categories',
+        'nutriments',
+        'image_front_small_url',
+      ].join(',')
+    );
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), this.timeoutMs);
+
+    try {
+      const response = await this.fetchImpl(url, {
+        headers: {
+          Accept: 'application/json',
+          'User-Agent': this.userAgent,
+        },
+        signal: controller.signal,
+      });
+
+      if (response.status === 404) {
+        this._storeBarcodeCache(barcode, null, now);
+        return null;
+      }
+
+      if (!response.ok) {
+        throw new ExternalFoodSearchError(
+          `Open Food Facts returned HTTP ${response.status}`,
+          response.status === 429 ? 'rate_limited' : 'unavailable'
+        );
+      }
+
+      const payload = await response.json();
+      const hit =
+        payload.status === 1 && payload.product
+          ? { code: payload.code || barcode, ...payload.product }
+          : null;
+      const product = mapOpenFoodFactsHit(hit);
+
+      this._storeBarcodeCache(barcode, product, now);
+      return product;
+    } catch (error) {
+      if (error instanceof ExternalFoodSearchError) {
+        throw error;
+      }
+
+      throw new ExternalFoodSearchError(
+        error.name === 'AbortError'
+          ? 'Open Food Facts request timed out'
+          : 'Open Food Facts request failed'
+      );
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
   _storeCache(key, products, now) {
     if (this.cache.size >= 200) {
       const oldestKey = this.cache.keys().next().value;
@@ -125,6 +198,18 @@ class OpenFoodFactsService {
 
     this.cache.set(key, {
       products,
+      expiresAt: now + this.cacheTtlMs,
+    });
+  }
+
+  _storeBarcodeCache(barcode, product, now) {
+    if (this.barcodeCache.size >= 300) {
+      const oldestKey = this.barcodeCache.keys().next().value;
+      this.barcodeCache.delete(oldestKey);
+    }
+
+    this.barcodeCache.set(barcode, {
+      product,
       expiresAt: now + this.cacheTtlMs,
     });
   }

@@ -125,3 +125,47 @@ test('Open Food Facts search protects the provider rate limit', async () => {
       error.code === 'rate_limited'
   );
 });
+
+test('Open Food Facts barcode lookup maps and caches a product', async () => {
+  let requestCount = 0;
+  const service = new OpenFoodFactsService({
+    fetchImpl: async (url, options) => {
+      requestCount += 1;
+      assert.equal(url.origin, 'https://world.example.com');
+      assert.equal(url.pathname, '/api/v2/product/8600043003321');
+      assert.match(url.searchParams.get('fields'), /nutriments/);
+      assert.match(options.headers['User-Agent'], /NutriFlux/);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          status: 1,
+          code: '8600043003321',
+          product: openFoodFactsPayload.hits[0],
+        }),
+      };
+    },
+    productBaseUrl: 'https://world.example.com',
+    now: () => 10000,
+  });
+
+  const first = await service.lookupBarcode('8600043003321');
+  const second = await service.lookupBarcode('8600043003321');
+
+  assert.equal(first.name, 'Plazma keks');
+  assert.deepEqual(second, first);
+  assert.equal(requestCount, 1);
+});
+
+test('Open Food Facts barcode lookup returns null when product is absent', async () => {
+  const service = new OpenFoodFactsService({
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ status: 0, product: null }),
+    }),
+    now: () => 10000,
+  });
+
+  assert.equal(await service.lookupBarcode('12345678'), null);
+});

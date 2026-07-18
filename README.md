@@ -33,7 +33,8 @@ OPEN_FOOD_FACTS_USER_AGENT
 `OPEN_FOOD_FACTS_USER_AGENT` treba identificirati aplikaciju i sadržati kontakt,
 na primjer `NutriFlux/1.0 (kontakt@example.com)`. URL Search-a-licious servisa
 ima podrazumijevanu vrijednost, ali se može promijeniti kroz
-`OPEN_FOOD_FACTS_SEARCH_URL`.
+`OPEN_FOOD_FACTS_SEARCH_URL`. Product-by-barcode URL se po potrebi mijenja kroz
+`OPEN_FOOD_FACTS_PRODUCT_URL`.
 
 Backend sluša na `0.0.0.0` po defaultu, pa mu uređaj na istoj lokalnoj mreži
 može pristupiti preko IP adrese računara.
@@ -69,6 +70,7 @@ Products:
 GET  /api/products?search=rice
 GET  /api/products/popular?limit=12
 GET  /api/products/search?q=plazma%20keks
+GET  /api/products/barcode/8600043003321
 POST /api/products
 GET  /api/products/:id
 ```
@@ -78,6 +80,10 @@ zatim poštujući rate limit dopunjava rezultate kroz Open Food Facts
 Search-a-licious. Potpuni vanjski rezultati se keširaju kao javni proizvodi u
 MongoDB. Pri pokretanju servera idempotentno se seeduje 30 često korištenih
 regionalnih namirnica.
+
+`/api/products/barcode/:barcode` prvo provjerava dostupne proizvode u MongoDB,
+a zatim koristi Open Food Facts product endpoint i pronađeni proizvod kešira u
+MongoDB katalogu.
 
 Recipes:
 
@@ -226,6 +232,13 @@ Search the combined catalog:
 
 ```bash
 curl "$API_URL/api/products/search?q=plazma%20keks" \
+  -H "Authorization: Bearer $TOKEN"
+```
+
+Find a product by barcode:
+
+```bash
+curl "$API_URL/api/products/barcode/8600043003321" \
   -H "Authorization: Bearer $TOKEN"
 ```
 
