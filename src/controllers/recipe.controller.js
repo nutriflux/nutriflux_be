@@ -1,18 +1,87 @@
 const FoodProduct = require('../models/FoodProduct');
 const Recipe = require('../models/Recipe');
+const RecipeCollection = require('../models/RecipeCollection');
 const RecipeLike = require('../models/RecipeLike');
+const { ImageKitService } = require('../services/imageKit.service');
 const asyncHandler = require('../utils/asyncHandler');
 const { productAccessFilter, recipeAccessFilter } = require('../utils/accessFilters');
 const { calculateFromPer100, sumNutrition } = require('../utils/nutrition');
+const { serializeRecipe } = require('../utils/recipeSerializer');
 const {
   createError,
+  ensureNumberBetween,
+  ensureOneOf,
   ensurePositiveNumber,
+  ensureString,
   requireFields,
 } = require('../utils/validation');
 
+const imageKitService = new ImageKitService();
+const VISIBILITIES = ['private', 'public', 'following'];
+
+const requestData = (req) => {
+  if (req.body.payload === undefined) {
+    return req.body;
+  }
+
+  try {
+    const parsed = JSON.parse(req.body.payload);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('Invalid payload');
+    }
+    return parsed;
+  } catch (_) {
+    throw createError('Podaci recepta nisu ispravan JSON.', 400);
+  }
+};
+
+const validateRecipeData = (data, { partial = false } = {}) => {
+  if (!partial) {
+    requireFields(data, ['name', 'ingredients']);
+  }
+
+  const normalized = {};
+  if (data.name !== undefined) {
+    normalized.name = ensureString(data.name, 'name', {
+      minLength: 2,
+      maxLength: 100,
+    });
+  }
+  if (data.description !== undefined) {
+    normalized.description = data.description
+      ? ensureString(data.description, 'description', { maxLength: 600 })
+      : '';
+  }
+  if (data.preparation !== undefined) {
+    normalized.preparation = data.preparation
+      ? ensureString(data.preparation, 'preparation', { maxLength: 5000 })
+      : '';
+  }
+  if (data.servings !== undefined) {
+    normalized.servings = ensureNumberBetween(
+      data.servings,
+      'servings',
+      1,
+      100
+    );
+  }
+  if (data.visibility !== undefined) {
+    normalized.visibility = ensureOneOf(
+      data.visibility,
+      'visibility',
+      VISIBILITIES
+    );
+  }
+
+  return normalized;
+};
+
 const buildRecipeIngredients = async (ingredients, userId) => {
   if (!Array.isArray(ingredients) || ingredients.length === 0) {
-    throw createError('At least one ingredient is required', 400);
+    throw createError('Dodaj najmanje jedan sastojak.', 400);
+  }
+  if (ingredients.length > 100) {
+    throw createError('Recept može imati najviše 100 sastojaka.', 400);
   }
 
   const preparedIngredients = [];
@@ -27,15 +96,19 @@ const buildRecipeIngredients = async (ingredients, userId) => {
     });
 
     if (!product) {
-      throw createError('Ingredient product not found or not accessible', 404);
+      throw createError('Sastojak nije pronađen ili nije dostupan.', 404);
     }
 
+    const unitType = product.unitType || 'g';
     const nutrition = calculateFromPer100(product, ingredient.quantity);
 
     preparedIngredients.push({
       product: product._id,
+      nameSnapshot: product.name,
+      brandSnapshot: product.brand,
+      categorySnapshot: product.category,
       quantity: ingredient.quantity,
-      unitType: ingredient.unitType || product.unitType || 'g',
+      unitType,
       calories: nutrition.calories,
       protein: nutrition.protein,
       carbs: nutrition.carbs,
@@ -57,27 +130,47 @@ const getRecipeTotals = (ingredients) => {
   };
 };
 
+const populateRecipe = (recipe) =>
+  recipe.populate([
+    { path: 'author', select: 'name' },
+    { path: 'ingredients.product' },
+  ]);
+
 const createRecipe = asyncHandler(async (req, res) => {
-  requireFields(req.body, ['name', 'ingredients']);
-
-  const ingredients = await buildRecipeIngredients(req.body.ingredients, req.user._id);
+  const data = requestData(req);
+  const normalized = validateRecipeData(data);
+  const ingredients = await buildRecipeIngredients(data.ingredients, req.user._id);
   const totals = getRecipeTotals(ingredients);
+  let uploadedImage;
 
-  const recipe = await Recipe.create({
-    author: req.user._id,
-    name: req.body.name,
-    description: req.body.description,
-    preparation: req.body.preparation,
-    servings: req.body.servings || 1,
-    visibility: req.body.visibility || 'private',
-    ingredients,
-    ...totals,
-  });
+  if (req.file) {
+    uploadedImage = await imageKitService.uploadRecipeImage(req.file, req.user._id);
+  }
 
-  res.status(201).json({
-    message: 'Recipe created successfully',
-    recipe,
-  });
+  try {
+    const recipe = await Recipe.create({
+      author: req.user._id,
+      ...normalized,
+      servings: normalized.servings || 1,
+      visibility: normalized.visibility || 'private',
+      ingredients,
+      imageUrl: uploadedImage?.url,
+      imageThumbnailUrl: uploadedImage?.thumbnailUrl,
+      imageFileId: uploadedImage?.fileId,
+      ...totals,
+    });
+    await populateRecipe(recipe);
+
+    return res.status(201).json({
+      message: 'Jelo je uspješno kreirano.',
+      recipe: serializeRecipe(recipe, req.user._id, { detailed: true }),
+    });
+  } catch (error) {
+    if (uploadedImage?.fileId) {
+      await imageKitService.deleteFile(uploadedImage.fileId).catch(() => {});
+    }
+    throw error;
+  }
 });
 
 const getRecipes = asyncHandler(async (req, res) => {
@@ -87,95 +180,127 @@ const getRecipes = asyncHandler(async (req, res) => {
   if (mine === 'true') {
     filters.push({ author: req.user._id });
   } else {
-    filters.push(recipeAccessFilter(req.user._id));
+    filters.push(await recipeAccessFilter(req.user._id));
   }
 
   if (search) {
-    filters.push({ name: { $regex: search, $options: 'i' } });
+    const normalizedSearch = ensureString(search, 'search', {
+      minLength: 2,
+      maxLength: 80,
+    });
+    filters.push({ name: { $regex: normalizedSearch, $options: 'i' } });
   }
 
   const recipes = await Recipe.find({ $and: filters })
-    .populate('author', 'name email')
+    .populate('author', 'name')
     .sort({ createdAt: -1 });
 
-  res.json({ recipes });
+  res.json({
+    recipes: recipes.map((recipe) => serializeRecipe(recipe, req.user._id)),
+  });
 });
 
 const getRecipeById = asyncHandler(async (req, res) => {
   const recipe = await Recipe.findOne({
     _id: req.params.id,
-    ...recipeAccessFilter(req.user._id),
+    ...(await recipeAccessFilter(req.user._id)),
   })
-    .populate('author', 'name email')
+    .populate('author', 'name')
     .populate('ingredients.product');
 
   if (!recipe) {
-    throw createError('Recipe not found', 404);
+    throw createError('Jelo nije pronađeno.', 404);
   }
 
-  res.json({ recipe });
+  res.json({
+    recipe: serializeRecipe(recipe, req.user._id, { detailed: true }),
+  });
 });
 
 const updateRecipe = asyncHandler(async (req, res) => {
-  const recipe = await Recipe.findById(req.params.id);
+  const data = requestData(req);
+  const normalized = validateRecipeData(data, { partial: true });
+  const recipe = await Recipe.findById(req.params.id).select('+imageFileId');
 
   if (!recipe) {
-    throw createError('Recipe not found', 404);
+    throw createError('Jelo nije pronađeno.', 404);
   }
 
   if (recipe.author.toString() !== req.user._id.toString()) {
-    throw createError('Only the recipe author can update this recipe', 403);
+    throw createError('Samo autor može uređivati ovo jelo.', 403);
   }
 
-  const allowedFields = ['name', 'description', 'preparation', 'servings', 'visibility'];
-  allowedFields.forEach((field) => {
-    if (req.body[field] !== undefined) {
-      recipe[field] = req.body[field];
+  Object.assign(recipe, normalized);
+
+  if (data.ingredients !== undefined) {
+    recipe.ingredients = await buildRecipeIngredients(data.ingredients, req.user._id);
+    Object.assign(recipe, getRecipeTotals(recipe.ingredients));
+  }
+
+  const oldFileId = recipe.imageFileId;
+  let uploadedImage;
+  if (req.file) {
+    uploadedImage = await imageKitService.uploadRecipeImage(req.file, req.user._id);
+    recipe.imageUrl = uploadedImage.url;
+    recipe.imageThumbnailUrl = uploadedImage.thumbnailUrl;
+    recipe.imageFileId = uploadedImage.fileId;
+  }
+
+  try {
+    await recipe.save();
+    await populateRecipe(recipe);
+  } catch (error) {
+    if (uploadedImage?.fileId) {
+      await imageKitService.deleteFile(uploadedImage.fileId).catch(() => {});
     }
-  });
-
-  if (req.body.ingredients !== undefined) {
-    recipe.ingredients = await buildRecipeIngredients(req.body.ingredients, req.user._id);
-    const totals = getRecipeTotals(recipe.ingredients);
-    recipe.totalCalories = totals.totalCalories;
-    recipe.totalProtein = totals.totalProtein;
-    recipe.totalCarbs = totals.totalCarbs;
-    recipe.totalFat = totals.totalFat;
+    throw error;
   }
 
-  await recipe.save();
+  if (uploadedImage && oldFileId) {
+    await imageKitService.deleteFile(oldFileId).catch(() => {});
+  }
 
   res.json({
-    message: 'Recipe updated successfully',
-    recipe,
+    message: 'Jelo je uspješno ažurirano.',
+    recipe: serializeRecipe(recipe, req.user._id, { detailed: true }),
   });
 });
 
 const deleteRecipe = asyncHandler(async (req, res) => {
-  const recipe = await Recipe.findById(req.params.id);
+  const recipe = await Recipe.findById(req.params.id).select('+imageFileId');
 
   if (!recipe) {
-    throw createError('Recipe not found', 404);
+    throw createError('Jelo nije pronađeno.', 404);
   }
 
   if (recipe.author.toString() !== req.user._id.toString()) {
-    throw createError('Only the recipe author can delete this recipe', 403);
+    throw createError('Samo autor može obrisati ovo jelo.', 403);
   }
 
-  await RecipeLike.deleteMany({ recipe: recipe._id });
+  await Promise.all([
+    RecipeLike.deleteMany({ recipe: recipe._id }),
+    RecipeCollection.updateMany(
+      { recipes: recipe._id },
+      { $pull: { recipes: recipe._id } }
+    ),
+  ]);
   await recipe.deleteOne();
 
-  res.json({ message: 'Recipe deleted successfully' });
+  if (recipe.imageFileId) {
+    await imageKitService.deleteFile(recipe.imageFileId).catch(() => {});
+  }
+
+  res.json({ message: 'Jelo je obrisano.' });
 });
 
 const likeRecipe = asyncHandler(async (req, res) => {
   const recipe = await Recipe.findOne({
     _id: req.params.id,
-    ...recipeAccessFilter(req.user._id),
+    ...(await recipeAccessFilter(req.user._id)),
   });
 
   if (!recipe) {
-    throw createError('Recipe not found', 404);
+    throw createError('Jelo nije pronađeno.', 404);
   }
 
   const existingLike = await RecipeLike.findOne({
@@ -184,7 +309,7 @@ const likeRecipe = asyncHandler(async (req, res) => {
   });
 
   if (existingLike) {
-    return res.json({ message: 'Recipe already liked' });
+    return res.json({ message: 'Jelo je već označeno sa sviđa mi se.' });
   }
 
   const like = await RecipeLike.create({
@@ -192,10 +317,7 @@ const likeRecipe = asyncHandler(async (req, res) => {
     recipe: recipe._id,
   });
 
-  return res.status(201).json({
-    message: 'Recipe liked successfully',
-    like,
-  });
+  return res.status(201).json({ message: 'Jelo ti se sviđa.', like });
 });
 
 const unlikeRecipe = asyncHandler(async (req, res) => {
@@ -205,13 +327,14 @@ const unlikeRecipe = asyncHandler(async (req, res) => {
   });
 
   if (!deletedLike) {
-    throw createError('Recipe like not found', 404);
+    throw createError('Oznaka sviđanja nije pronađena.', 404);
   }
 
-  res.json({ message: 'Recipe like removed successfully' });
+  res.json({ message: 'Oznaka sviđanja je uklonjena.' });
 });
 
 module.exports = {
+  buildRecipeIngredients,
   createRecipe,
   deleteRecipe,
   getRecipeById,

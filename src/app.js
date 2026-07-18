@@ -28,6 +28,14 @@ app.use((req, res) => {
 });
 
 app.use((err, req, res, next) => {
+  if (err.name === 'MulterError') {
+    const message =
+      err.code === 'LIMIT_FILE_SIZE'
+        ? 'Slika može imati najviše 5 MB.'
+        : 'Slika se nije mogla obraditi.';
+    return res.status(400).json({ message });
+  }
+
   if (err.name === 'CastError') {
     return res.status(400).json({ message: 'Invalid id format' });
   }

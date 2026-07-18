@@ -30,6 +30,7 @@ NODE_ENV
 OPEN_FOOD_FACTS_USER_AGENT
 MYMEMORY_CONTACT_EMAIL
 USDA_API_KEY
+IMAGEKIT_PRIVATE_KEY
 ```
 
 `OPEN_FOOD_FACTS_USER_AGENT` treba identificirati aplikaciju i sadržati kontakt,
@@ -43,6 +44,11 @@ parametar. Registracija nije potrebna, a kontakt email povećava njihov dnevni
 limit. `USDA_API_KEY` je besplatni data.gov API ključ za FoodData Central i na
 Renderu treba koristiti vlastiti ključ. Podrazumijevani `DEMO_KEY` služi samo
 za lokalno testiranje zbog vrlo niskog limita.
+
+`IMAGEKIT_PRIVATE_KEY` se kopira iz ImageKit Developer options/API keys i
+postavlja samo na Render backendu. Flutter aplikacija ga ne smije sadržavati.
+Backend prihvata JPEG, PNG i WebP sliku do 5 MB, šalje je na ImageKit i čuva
+URL i `fileId` uz jelo kako bi se slika mogla ukloniti zajedno s jelom.
 
 Backend sluša na `0.0.0.0` po defaultu, pa mu uređaj na istoj lokalnoj mreži
 može pristupiti preko IP adrese računara.
@@ -106,7 +112,7 @@ Recipes:
 ```text
 GET    /api/recipes?search=salad
 GET    /api/recipes?mine=true
-POST   /api/recipes
+POST   /api/recipes (JSON ili multipart: `payload` JSON + `image`)
 GET    /api/recipes/:id
 PUT    /api/recipes/:id
 DELETE /api/recipes/:id
@@ -145,6 +151,7 @@ Collections:
 POST   /api/collections
 GET    /api/collections
 GET    /api/collections/:id
+PUT    /api/collections/:id
 POST   /api/collections/:id/recipes/:recipeId
 DELETE /api/collections/:id/recipes/:recipeId
 DELETE /api/collections/:id

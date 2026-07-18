@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 
 const {
   buildNutritionGoalData,
+  calculateFromPer100,
   calculateNutritionGoal,
 } = require('../src/utils/nutrition');
 
@@ -68,4 +69,33 @@ test('legacy excessive pace is capped and persistence keeps only goal fields', (
     fatGrams: plan.fatGrams,
     goalType: 'lose_weight',
   });
+});
+
+test('product nutrition uses 100 g basis and one-piece basis correctly', () => {
+  assert.deepEqual(
+    calculateFromPer100(
+      {
+        unitType: 'g',
+        caloriesPer100: 250,
+        proteinPer100: 10,
+        carbsPer100: 40,
+        fatPer100: 5,
+      },
+      50
+    ),
+    { calories: 125, protein: 5, carbs: 20, fat: 2.5 }
+  );
+  assert.deepEqual(
+    calculateFromPer100(
+      {
+        unitType: 'piece',
+        caloriesPer100: 80,
+        proteinPer100: 6,
+        carbsPer100: 1,
+        fatPer100: 5,
+      },
+      2
+    ),
+    { calories: 160, protein: 12, carbs: 2, fat: 10 }
+  );
 });

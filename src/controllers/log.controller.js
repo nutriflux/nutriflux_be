@@ -83,7 +83,7 @@ const buildRecipeLogItem = async ({ recipeId, quantity, unitType }, userId) => {
 
   const recipe = await Recipe.findOne({
     _id: recipeId,
-    ...recipeAccessFilter(userId),
+    ...(await recipeAccessFilter(userId)),
   });
 
   if (!recipe) {

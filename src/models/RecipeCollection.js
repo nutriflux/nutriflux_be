@@ -29,5 +29,6 @@ const recipeCollectionSchema = new mongoose.Schema(
 );
 
 recipeCollectionSchema.index({ user: 1 });
+recipeCollectionSchema.index({ user: 1, createdAt: -1 });
 
 module.exports = mongoose.model('RecipeCollection', recipeCollectionSchema);

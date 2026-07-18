@@ -7,9 +7,22 @@ const recipeIngredientSchema = new mongoose.Schema(
       ref: 'FoodProduct',
       required: true,
     },
+    nameSnapshot: {
+      type: String,
+      trim: true,
+    },
+    brandSnapshot: {
+      type: String,
+      trim: true,
+    },
+    categorySnapshot: {
+      type: String,
+      trim: true,
+    },
     quantity: {
       type: Number,
       required: true,
+      min: 0.01,
     },
     unitType: {
       type: String,
@@ -62,11 +75,27 @@ const recipeSchema = new mongoose.Schema(
       type: Number,
       required: true,
       default: 1,
+      min: 1,
+      max: 100,
     },
     visibility: {
       type: String,
-      enum: ['private', 'public', 'followers'],
+      // `followers` remains accepted for recipes created by older clients.
+      enum: ['private', 'public', 'following', 'followers'],
       default: 'private',
+    },
+    imageUrl: {
+      type: String,
+      trim: true,
+    },
+    imageThumbnailUrl: {
+      type: String,
+      trim: true,
+    },
+    imageFileId: {
+      type: String,
+      trim: true,
+      select: false,
     },
     ingredients: [recipeIngredientSchema],
     totalCalories: {
@@ -92,6 +121,7 @@ const recipeSchema = new mongoose.Schema(
 );
 
 recipeSchema.index({ author: 1 });
+recipeSchema.index({ author: 1, createdAt: -1 });
 recipeSchema.index({ visibility: 1 });
 recipeSchema.index({ name: 'text' });
 

@@ -2,7 +2,8 @@ const Recipe = require('../models/Recipe');
 const RecipeCollection = require('../models/RecipeCollection');
 const asyncHandler = require('../utils/asyncHandler');
 const { recipeAccessFilter } = require('../utils/accessFilters');
-const { createError, requireFields } = require('../utils/validation');
+const { serializeCollection } = require('../utils/recipeSerializer');
+const { createError, ensureString, requireFields } = require('../utils/validation');
 
 const getOwnedCollection = async (collectionId, userId) => {
   const collection = await RecipeCollection.findOne({
@@ -11,25 +12,56 @@ const getOwnedCollection = async (collectionId, userId) => {
   });
 
   if (!collection) {
-    throw createError('Collection not found', 404);
+    throw createError('Kolekcija nije pronađena.', 404);
   }
 
   return collection;
 };
 
-const createCollection = asyncHandler(async (req, res) => {
-  requireFields(req.body, ['name']);
+const validateCollectionData = (body, { partial = false } = {}) => {
+  if (!partial) {
+    requireFields(body, ['name']);
+  }
+  const data = {};
+  if (body.name !== undefined) {
+    data.name = ensureString(body.name, 'name', {
+      minLength: 2,
+      maxLength: 60,
+    });
+  }
+  if (body.description !== undefined) {
+    data.description = body.description
+      ? ensureString(body.description, 'description', { maxLength: 240 })
+      : '';
+  }
+  return data;
+};
 
+const accessibleRecipes = async (collection, userId) => {
+  if (!collection.recipes?.length) {
+    return [];
+  }
+  const recipes = await Recipe.find({
+    _id: { $in: collection.recipes },
+    ...(await recipeAccessFilter(userId)),
+  }).populate('author', 'name');
+  const order = new Map(collection.recipes.map((id, index) => [id.toString(), index]));
+  return recipes.sort(
+    (first, second) => order.get(first.id) - order.get(second.id)
+  );
+};
+
+const createCollection = asyncHandler(async (req, res) => {
+  const data = validateCollectionData(req.body);
   const collection = await RecipeCollection.create({
     user: req.user._id,
-    name: req.body.name,
-    description: req.body.description,
+    ...data,
     recipes: [],
   });
 
   res.status(201).json({
-    message: 'Collection created successfully',
-    collection,
+    message: 'Kolekcija je kreirana.',
+    collection: serializeCollection(collection, req.user._id),
   });
 });
 
@@ -37,43 +69,53 @@ const getCollections = asyncHandler(async (req, res) => {
   const collections = await RecipeCollection.find({ user: req.user._id }).sort({
     createdAt: -1,
   });
+  const serialized = await Promise.all(
+    collections.map(async (collection) => {
+      const recipes = await accessibleRecipes(collection, req.user._id);
+      return serializeCollection(collection, req.user._id, { recipes });
+    })
+  );
 
-  res.json({ collections });
+  res.json({ collections: serialized });
 });
 
 const getCollectionById = asyncHandler(async (req, res) => {
-  const collection = await RecipeCollection.findOne({
-    _id: req.params.id,
-    user: req.user._id,
-  }).populate({
-    path: 'recipes',
-    populate: { path: 'author', select: 'name email' },
+  const collection = await getOwnedCollection(req.params.id, req.user._id);
+  const recipes = await accessibleRecipes(collection, req.user._id);
+  res.json({
+    collection: serializeCollection(collection, req.user._id, { recipes }),
   });
+});
 
-  if (!collection) {
-    throw createError('Collection not found', 404);
-  }
-
-  res.json({ collection });
+const updateCollection = asyncHandler(async (req, res) => {
+  const collection = await getOwnedCollection(req.params.id, req.user._id);
+  Object.assign(collection, validateCollectionData(req.body, { partial: true }));
+  await collection.save();
+  const recipes = await accessibleRecipes(collection, req.user._id);
+  res.json({
+    message: 'Kolekcija je ažurirana.',
+    collection: serializeCollection(collection, req.user._id, { recipes }),
+  });
 });
 
 const addRecipeToCollection = asyncHandler(async (req, res) => {
   const collection = await getOwnedCollection(req.params.id, req.user._id);
   const recipe = await Recipe.findOne({
     _id: req.params.recipeId,
-    ...recipeAccessFilter(req.user._id),
+    ...(await recipeAccessFilter(req.user._id)),
   });
 
   if (!recipe) {
-    throw createError('Recipe not found', 404);
+    throw createError('Jelo nije pronađeno.', 404);
   }
 
   collection.recipes.addToSet(recipe._id);
   await collection.save();
+  const recipes = await accessibleRecipes(collection, req.user._id);
 
   res.json({
-    message: 'Recipe added to collection successfully',
-    collection,
+    message: 'Jelo je dodano u kolekciju.',
+    collection: serializeCollection(collection, req.user._id, { recipes }),
   });
 });
 
@@ -81,10 +123,11 @@ const removeRecipeFromCollection = asyncHandler(async (req, res) => {
   const collection = await getOwnedCollection(req.params.id, req.user._id);
   collection.recipes.pull(req.params.recipeId);
   await collection.save();
+  const recipes = await accessibleRecipes(collection, req.user._id);
 
   res.json({
-    message: 'Recipe removed from collection successfully',
-    collection,
+    message: 'Jelo je uklonjeno iz kolekcije.',
+    collection: serializeCollection(collection, req.user._id, { recipes }),
   });
 });
 
@@ -92,7 +135,7 @@ const deleteCollection = asyncHandler(async (req, res) => {
   const collection = await getOwnedCollection(req.params.id, req.user._id);
   await collection.deleteOne();
 
-  res.json({ message: 'Collection deleted successfully' });
+  res.json({ message: 'Kolekcija je obrisana.' });
 });
 
 module.exports = {
@@ -102,4 +145,5 @@ module.exports = {
   getCollectionById,
   getCollections,
   removeRecipeFromCollection,
+  updateCollection,
 };

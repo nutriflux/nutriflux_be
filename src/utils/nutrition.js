@@ -90,12 +90,16 @@ const buildNutritionGoalData = (nutritionPlan) => ({
   goalType: nutritionPlan.goalType,
 });
 
-const calculateFromPer100 = (source, quantity) => ({
-  calories: roundNutrition((source.caloriesPer100 * quantity) / 100),
-  protein: roundNutrition((source.proteinPer100 * quantity) / 100),
-  carbs: roundNutrition((source.carbsPer100 * quantity) / 100),
-  fat: roundNutrition((source.fatPer100 * quantity) / 100),
-});
+const calculateFromPer100 = (source, quantity) => {
+  const basis = source.unitType === 'piece' ? 1 : 100;
+
+  return {
+    calories: roundNutrition((source.caloriesPer100 * quantity) / basis),
+    protein: roundNutrition((source.proteinPer100 * quantity) / basis),
+    carbs: roundNutrition((source.carbsPer100 * quantity) / basis),
+    fat: roundNutrition((source.fatPer100 * quantity) / basis),
+  };
+};
 
 const sumNutrition = (items) =>
   items.reduce(

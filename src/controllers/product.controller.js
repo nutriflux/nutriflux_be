@@ -259,7 +259,7 @@ const createProduct = asyncHandler(async (req, res) => {
 
   res.status(201).json({
     message: 'Product created successfully',
-    product,
+    product: serializeProduct(product),
   });
 });
 
@@ -343,7 +343,7 @@ const getProductById = asyncHandler(async (req, res) => {
     throw createError('Product not found', 404);
   }
 
-  res.json({ product });
+  res.json({ product: serializeProduct(product) });
 });
 
 module.exports = {
