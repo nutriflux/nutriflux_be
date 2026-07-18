@@ -4,10 +4,11 @@ const BodyProfile = require('../models/BodyProfile');
 const NutritionGoal = require('../models/NutritionGoal');
 const User = require('../models/User');
 const asyncHandler = require('../utils/asyncHandler');
+const { validateBodyProfile } = require('../utils/profileValidation');
 const {
-  validateBodyProfile,
-  validateNutritionGoal,
-} = require('../utils/profileValidation');
+  buildNutritionGoalData,
+  calculateNutritionGoal,
+} = require('../utils/nutrition');
 const {
   createError,
   ensureEmail,
@@ -49,6 +50,15 @@ const validatePassword = (password, { registration = false } = {}) => {
   return password;
 };
 
+const previewNutritionPlan = asyncHandler(async (req, res) => {
+  requireFields(req.body, ['bodyProfile']);
+  const bodyProfile = validateBodyProfile(req.body.bodyProfile, {
+    requireGoalDetails: true,
+  });
+
+  res.json({ nutritionPlan: calculateNutritionGoal(bodyProfile) });
+});
+
 const register = asyncHandler(async (req, res) => {
   if (!process.env.JWT_SECRET) {
     throw createError('JWT_SECRET is not configured', 500);
@@ -65,9 +75,9 @@ const register = asyncHandler(async (req, res) => {
   const hasBodyProfile = req.body.bodyProfile !== undefined;
   const hasNutritionGoal = req.body.nutritionGoal !== undefined;
 
-  if (hasBodyProfile !== hasNutritionGoal) {
+  if (!hasBodyProfile && hasNutritionGoal) {
     throw createError(
-      'bodyProfile and nutritionGoal must be provided together',
+      'bodyProfile is required when nutritionGoal is provided',
       400
     );
   }
@@ -75,16 +85,14 @@ const register = asyncHandler(async (req, res) => {
   const bodyProfile = hasBodyProfile
     ? validateBodyProfile(req.body.bodyProfile, { requireGoalDetails: true })
     : null;
-  const nutritionGoal = hasNutritionGoal
-    ? validateNutritionGoal(req.body.nutritionGoal)
+  // Older Flutter builds may still send nutritionGoal. It is intentionally
+  // ignored so calculated health targets can never be trusted from a client.
+  const nutritionPlan = bodyProfile
+    ? calculateNutritionGoal(bodyProfile)
     : null;
-
-  if (bodyProfile && bodyProfile.goalType !== nutritionGoal.goalType) {
-    throw createError(
-      'bodyProfile and nutritionGoal must use the same goalType',
-      400
-    );
-  }
+  const nutritionGoal = nutritionPlan
+    ? buildNutritionGoalData(nutritionPlan)
+    : null;
 
   const existingUser = await User.findOne({ email: normalizedEmail });
 
@@ -129,6 +137,7 @@ const register = asyncHandler(async (req, res) => {
     token: createToken(user._id),
     user: getPublicUser(user),
     profileComplete: Boolean(savedBodyProfile && savedNutritionGoal),
+    nutritionPlan,
   });
 });
 
@@ -158,5 +167,6 @@ const login = asyncHandler(async (req, res) => {
 module.exports = {
   getPublicUser,
   login,
+  previewNutritionPlan,
   register,
 };

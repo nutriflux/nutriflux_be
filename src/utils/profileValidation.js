@@ -61,7 +61,7 @@ const validateBodyProfile = (payload, { requireGoalDetails = false } = {}) => {
         weeklyWeightChangeKg,
         'weeklyWeightChangeKg',
         0.1,
-        2
+        1
       );
     }
 

@@ -55,6 +55,7 @@ Javne rute:
 GET  /api/health
 POST /api/auth/register
 POST /api/auth/login
+POST /api/auth/plan/preview
 ```
 
 Zaštićene rute koriste header:
@@ -71,6 +72,12 @@ PUT  /api/profile/body
 POST /api/profile/goal/calculate
 PUT  /api/profile/goal
 ```
+
+Backend je jedini autoritet za kalorijski i makronutritivni plan. Koristi
+Mifflin–St Jeor procjenu, nivo aktivnosti i odabrani tempo promjene mase.
+Klijentske vrijednosti kalorija i makroa se ne prihvataju. Makroi se raspoređuju
+kao 30% proteina, 25% masti i 45% ugljikohidrata, a tempo je ograničen na najviše
+1 kg sedmično. Rezultat je procjena, ne medicinski savjet.
 
 Products:
 
@@ -169,20 +176,12 @@ curl -X POST "$API_URL/api/auth/register" \
       "activityLevel": "moderate",
       "goalType": "lose_weight",
       "weeklyWeightChangeKg": 0.5
-    },
-    "nutritionGoal": {
-      "dailyCalories": 2200,
-      "proteinGrams": 147.6,
-      "carbsGrams": 258.05,
-      "fatGrams": 73.8,
-      "goalType": "lose_weight"
     }
   }'
 ```
 
-Kada su `bodyProfile` i `nutritionGoal` poslani, moraju biti poslani zajedno.
-Uspješna registracija odmah vraća `token` i `user`, pa poseban login poziv nije
-potreban.
+Backend iz `bodyProfile` sam računa i sprema cilj. Uspješna registracija odmah
+vraća `token`, `user` i `nutritionPlan`, pa poseban login poziv nije potreban.
 
 Login:
 

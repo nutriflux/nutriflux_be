@@ -46,6 +46,17 @@ test('validateBodyProfile rejects a target in the wrong direction', () => {
   );
 });
 
+test('validateBodyProfile rejects a pace above 1 kg per week', () => {
+  assert.throws(
+    () =>
+      validateBodyProfile(
+        { ...validBodyProfile, weeklyWeightChangeKg: 1.1 },
+        { requireGoalDetails: true }
+      ),
+    /weeklyWeightChangeKg/
+  );
+});
+
 test('validateNutritionGoal rejects invalid macro values', () => {
   assert.throws(
     () =>

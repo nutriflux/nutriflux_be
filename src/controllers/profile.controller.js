@@ -1,12 +1,32 @@
 const BodyProfile = require('../models/BodyProfile');
 const NutritionGoal = require('../models/NutritionGoal');
 const asyncHandler = require('../utils/asyncHandler');
-const { calculateNutritionGoal } = require('../utils/nutrition');
 const {
-  validateBodyProfile,
-  validateNutritionGoal,
-} = require('../utils/profileValidation');
-const { createError, requireFields } = require('../utils/validation');
+  buildNutritionGoalData,
+  calculateNutritionGoal,
+} = require('../utils/nutrition');
+const { validateBodyProfile } = require('../utils/profileValidation');
+const { createError } = require('../utils/validation');
+
+const nutritionGoalMatches = (nutritionGoal, expected) =>
+  nutritionGoal &&
+  nutritionGoal.goalType === expected.goalType &&
+  ['dailyCalories', 'proteinGrams', 'carbsGrams', 'fatGrams'].every(
+    (field) => Math.abs(nutritionGoal[field] - expected[field]) < 0.01
+  );
+
+const syncNutritionGoal = async (userId, nutritionPlan, currentGoal) => {
+  const nutritionGoalData = buildNutritionGoalData(nutritionPlan);
+  if (nutritionGoalMatches(currentGoal, nutritionGoalData)) {
+    return currentGoal;
+  }
+
+  return NutritionGoal.findOneAndUpdate(
+    { user: userId },
+    { user: userId, ...nutritionGoalData },
+    { new: true, runValidators: true, upsert: true }
+  );
+};
 
 const getProfileMe = asyncHandler(async (req, res) => {
   const [bodyProfile, nutritionGoal] = await Promise.all([
@@ -14,10 +34,18 @@ const getProfileMe = asyncHandler(async (req, res) => {
     NutritionGoal.findOne({ user: req.user._id }),
   ]);
 
+  const nutritionPlan = bodyProfile
+    ? calculateNutritionGoal(bodyProfile)
+    : null;
+  const synchronizedGoal = nutritionPlan
+    ? await syncNutritionGoal(req.user._id, nutritionPlan, nutritionGoal)
+    : nutritionGoal;
+
   res.json({
     user: req.user,
     bodyProfile,
-    nutritionGoal,
+    nutritionGoal: synchronizedGoal,
+    nutritionPlan,
   });
 });
 
@@ -36,10 +64,17 @@ const upsertBodyProfile = asyncHandler(async (req, res) => {
       upsert: true,
     }
   );
+  const nutritionPlan = calculateNutritionGoal(bodyProfile);
+  const nutritionGoal = await syncNutritionGoal(
+    req.user._id,
+    nutritionPlan
+  );
 
   res.json({
     message: 'Body profile saved successfully',
     bodyProfile,
+    nutritionGoal,
+    nutritionPlan,
   });
 });
 
@@ -50,73 +85,33 @@ const calculateGoal = asyncHandler(async (req, res) => {
     throw createError('Body profile is required before calculating goals', 404);
   }
 
+  const nutritionPlan = calculateNutritionGoal(bodyProfile);
   res.json({
-    nutritionGoal: calculateNutritionGoal(bodyProfile),
+    nutritionGoal: buildNutritionGoalData(nutritionPlan),
+    nutritionPlan,
   });
 });
 
 const upsertNutritionGoal = asyncHandler(async (req, res) => {
-  let {
-    dailyCalories,
-    proteinGrams,
-    carbsGrams,
-    fatGrams,
-    goalType,
-  } = req.body;
-
-  if (
-    dailyCalories === undefined ||
-    proteinGrams === undefined ||
-    carbsGrams === undefined ||
-    fatGrams === undefined ||
-    goalType === undefined
-  ) {
-    const bodyProfile = await BodyProfile.findOne({ user: req.user._id });
-
-    if (!bodyProfile) {
-      throw createError(
-        'Body profile is required when nutrition goal values are not provided',
-        400
-      );
-    }
-
-    const calculatedGoal = calculateNutritionGoal(bodyProfile);
-    dailyCalories = dailyCalories ?? calculatedGoal.dailyCalories;
-    proteinGrams = proteinGrams ?? calculatedGoal.proteinGrams;
-    carbsGrams = carbsGrams ?? calculatedGoal.carbsGrams;
-    fatGrams = fatGrams ?? calculatedGoal.fatGrams;
-    goalType = goalType ?? calculatedGoal.goalType;
+  const bodyProfile = await BodyProfile.findOne({ user: req.user._id });
+  if (!bodyProfile) {
+    throw createError(
+      'Body profile is required before calculating nutrition goals',
+      400
+    );
   }
 
-  requireFields(
-    { dailyCalories, proteinGrams, carbsGrams, fatGrams, goalType },
-    ['dailyCalories', 'proteinGrams', 'carbsGrams', 'fatGrams', 'goalType']
-  );
-
-  const nutritionGoalData = validateNutritionGoal({
-    dailyCalories,
-    proteinGrams,
-    carbsGrams,
-    fatGrams,
-    goalType,
-  });
-
-  const nutritionGoal = await NutritionGoal.findOneAndUpdate(
-    { user: req.user._id },
-    {
-      user: req.user._id,
-      ...nutritionGoalData,
-    },
-    {
-      new: true,
-      runValidators: true,
-      upsert: true,
-    }
+  // Client-provided calorie and macro values are intentionally ignored.
+  const nutritionPlan = calculateNutritionGoal(bodyProfile);
+  const nutritionGoal = await syncNutritionGoal(
+    req.user._id,
+    nutritionPlan
   );
 
   res.json({
     message: 'Nutrition goal saved successfully',
     nutritionGoal,
+    nutritionPlan,
   });
 });
 

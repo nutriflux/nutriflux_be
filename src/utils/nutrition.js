@@ -6,6 +6,14 @@ const ACTIVITY_MULTIPLIERS = {
   very_active: 1.9,
 };
 
+const KCAL_PER_KG = 7700;
+const MAX_WEEKLY_WEIGHT_CHANGE_KG = 1;
+const MIN_DAILY_CALORIES = 1200;
+const MAX_DAILY_CALORIES = 10000;
+const PROTEIN_CALORIE_RATIO = 0.3;
+const FAT_CALORIE_RATIO = 0.25;
+const CARB_CALORIE_RATIO = 0.45;
+
 const roundNutrition = (value) => Math.round((Number(value) || 0) * 100) / 100;
 
 const calculateNutritionGoal = (bodyProfile) => {
@@ -16,6 +24,8 @@ const calculateNutritionGoal = (bodyProfile) => {
     gender,
     activityLevel,
     goalType,
+    targetWeightKg,
+    weeklyWeightChangeKg,
   } = bodyProfile;
 
   const bmr =
@@ -26,30 +36,59 @@ const calculateNutritionGoal = (bodyProfile) => {
   const activityMultiplier = ACTIVITY_MULTIPLIERS[activityLevel];
   const tdee = bmr * activityMultiplier;
 
-  let dailyCalories = tdee;
-  if (goalType === 'lose_weight') {
-    dailyCalories -= 500;
-  }
-  if (goalType === 'gain_weight') {
-    dailyCalories += 500;
-  }
+  const requestedWeeklyChange =
+    goalType === 'maintain_weight'
+      ? 0
+      : Math.min(
+          Number(weeklyWeightChangeKg) || 0.5,
+          MAX_WEEKLY_WEIGHT_CHANGE_KG
+        );
+  const adjustmentDirection =
+    goalType === 'lose_weight' ? -1 : goalType === 'gain_weight' ? 1 : 0;
+  const requestedDailyAdjustment =
+    adjustmentDirection * (requestedWeeklyChange * KCAL_PER_KG) / 7;
+  const dailyCalories = Math.round(
+    Math.min(
+      Math.max(tdee + requestedDailyAdjustment, MIN_DAILY_CALORIES),
+      MAX_DAILY_CALORIES
+    )
+  );
+  const actualDailyAdjustment = dailyCalories - tdee;
+  const effectiveWeeklyChange =
+    adjustmentDirection === 0
+      ? 0
+      : Math.abs((actualDailyAdjustment * 7) / KCAL_PER_KG);
+  const weightDifference = Math.abs((targetWeightKg ?? weightKg) - weightKg);
+  const daysToGoal =
+    effectiveWeeklyChange > 0
+      ? Math.ceil((weightDifference / effectiveWeeklyChange) * 7)
+      : 0;
 
-  dailyCalories = Math.max(dailyCalories, 1200);
-
-  const proteinGrams = weightKg * 1.8;
-  const fatGrams = (dailyCalories * 0.25) / 9;
-  const proteinCalories = proteinGrams * 4;
-  const fatCalories = fatGrams * 9;
-  const carbsGrams = Math.max((dailyCalories - proteinCalories - fatCalories) / 4, 0);
+  const proteinGrams = (dailyCalories * PROTEIN_CALORIE_RATIO) / 4;
+  const fatGrams = (dailyCalories * FAT_CALORIE_RATIO) / 9;
+  const carbsGrams = (dailyCalories * CARB_CALORIE_RATIO) / 4;
 
   return {
-    dailyCalories: Math.round(dailyCalories),
+    bmr: roundNutrition(bmr),
+    tdee: roundNutrition(tdee),
+    dailyCalories,
     proteinGrams: roundNutrition(proteinGrams),
     carbsGrams: roundNutrition(carbsGrams),
     fatGrams: roundNutrition(fatGrams),
+    daysToGoal,
     goalType,
+    activityLevel,
+    weeklyWeightChangeKg: roundNutrition(effectiveWeeklyChange),
   };
 };
+
+const buildNutritionGoalData = (nutritionPlan) => ({
+  dailyCalories: nutritionPlan.dailyCalories,
+  proteinGrams: nutritionPlan.proteinGrams,
+  carbsGrams: nutritionPlan.carbsGrams,
+  fatGrams: nutritionPlan.fatGrams,
+  goalType: nutritionPlan.goalType,
+});
 
 const calculateFromPer100 = (source, quantity) => ({
   calories: roundNutrition((source.caloriesPer100 * quantity) / 100),
@@ -77,6 +116,7 @@ const sumNutrition = (items) =>
 module.exports = {
   calculateFromPer100,
   calculateNutritionGoal,
+  buildNutritionGoalData,
   roundNutrition,
   sumNutrition,
 };

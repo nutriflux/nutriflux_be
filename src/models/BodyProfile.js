@@ -49,7 +49,7 @@ const bodyProfileSchema = new mongoose.Schema(
     weeklyWeightChangeKg: {
       type: Number,
       min: 0.1,
-      max: 2,
+      max: 1,
     },
   },
   {
