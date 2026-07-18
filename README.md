@@ -28,13 +28,21 @@ MONGODB_URI
 JWT_SECRET
 NODE_ENV
 OPEN_FOOD_FACTS_USER_AGENT
+MYMEMORY_CONTACT_EMAIL
+USDA_API_KEY
 ```
 
 `OPEN_FOOD_FACTS_USER_AGENT` treba identificirati aplikaciju i sadržati kontakt,
-na primjer `NutriFlux/1.0 (kontakt@example.com)`. URL Search-a-licious servisa
+na primjer `NutriFlux/1.0 (nutriflux026@gmail.com)`. URL Search-a-licious servisa
 ima podrazumijevanu vrijednost, ali se može promijeniti kroz
 `OPEN_FOOD_FACTS_SEARCH_URL`. Product-by-barcode URL se po potrebi mijenja kroz
 `OPEN_FOOD_FACTS_PRODUCT_URL`.
+
+`MYMEMORY_CONTACT_EMAIL` nije tajna i šalje se MyMemory servisu kao kontakt
+parametar. Registracija nije potrebna, a kontakt email povećava njihov dnevni
+limit. `USDA_API_KEY` je besplatni data.gov API ključ za FoodData Central i na
+Renderu treba koristiti vlastiti ključ. Podrazumijevani `DEMO_KEY` služi samo
+za lokalno testiranje zbog vrlo niskog limita.
 
 Backend sluša na `0.0.0.0` po defaultu, pa mu uređaj na istoj lokalnoj mreži
 može pristupiti preko IP adrese računara.
@@ -75,11 +83,12 @@ POST /api/products
 GET  /api/products/:id
 ```
 
-`/api/products/search` prvo pretražuje javne i korisnikove proizvode u MongoDB,
-zatim poštujući rate limit dopunjava rezultate kroz Open Food Facts
-Search-a-licious. Potpuni vanjski rezultati se keširaju kao javni proizvodi u
-MongoDB. Pri pokretanju servera idempotentno se seeduje 30 često korištenih
-regionalnih namirnica.
+`/api/products/search` prvo pretražuje javne i korisnikove proizvode u MongoDB.
+Zatim paralelno pretražuje brendirane proizvode kroz Open Food Facts i prevodi
+bosanski upit na engleski kroz MyMemory kako bi generičke namirnice pronašao u
+USDA FoodData Central katalogu. Vanjski rezultati se keširaju kao javni
+proizvodi u MongoDB. Pri pokretanju servera idempotentno se seeduje 30 često
+korištenih regionalnih namirnica.
 
 `/api/products/barcode/:barcode` prvo provjerava dostupne proizvode u MongoDB,
 a zatim koristi Open Food Facts product endpoint i pronađeni proizvod kešira u

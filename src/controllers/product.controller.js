@@ -3,6 +3,14 @@ const {
   ExternalFoodSearchError,
   OpenFoodFactsService,
 } = require('../services/openFoodFacts.service');
+const {
+  TranslationService,
+  TranslationServiceError,
+} = require('../services/translation.service');
+const {
+  UsdaFoodDataError,
+  UsdaFoodDataService,
+} = require('../services/usdaFoodData.service');
 const asyncHandler = require('../utils/asyncHandler');
 const { productAccessFilter } = require('../utils/accessFilters');
 const {
@@ -18,6 +26,8 @@ const {
 } = require('../utils/validation');
 
 const openFoodFactsService = new OpenFoodFactsService();
+const translationService = new TranslationService();
+const usdaFoodDataService = new UsdaFoodDataService();
 
 const getProducts = asyncHandler(async (req, res) => {
   const { search } = req.query;
@@ -70,30 +80,77 @@ const searchProducts = asyncHandler(async (req, res) => {
     ],
   })
     .sort({ popularityScore: -1, name: 1 })
-    .limit(12);
+    .limit(8);
 
-  let externalProducts = [];
-  let externalStatus = req.query.external === 'false' ? 'skipped' : 'ok';
+  const externalSearchEnabled = req.query.external !== 'false';
+  let openFoodFactsProducts = [];
+  let usdaProducts = [];
+  let translatedQuery = null;
+  let openFoodFactsStatus = externalSearchEnabled ? 'ok' : 'skipped';
+  let translationStatus = externalSearchEnabled ? 'ok' : 'skipped';
+  let usdaStatus = externalSearchEnabled ? 'ok' : 'skipped';
 
-  if (req.query.external !== 'false') {
-    try {
-      const results = await openFoodFactsService.search(query, { limit: 8 });
-      externalProducts = await cacheExternalProducts(results);
-    } catch (error) {
-      externalStatus =
-        error instanceof ExternalFoodSearchError ? error.code : 'unavailable';
-    }
+  if (externalSearchEnabled) {
+    await Promise.all([
+      (async () => {
+        try {
+          const results = await openFoodFactsService.search(query, { limit: 6 });
+          openFoodFactsProducts = await cacheExternalProducts(
+            results,
+            'open_food_facts'
+          );
+        } catch (error) {
+          openFoodFactsStatus =
+            error instanceof ExternalFoodSearchError
+              ? error.code
+              : 'unavailable';
+        }
+      })(),
+      (async () => {
+        try {
+          translatedQuery = await translationService.toEnglish(query);
+        } catch (error) {
+          translationStatus =
+            error instanceof TranslationServiceError
+              ? error.code
+              : 'unavailable';
+          usdaStatus = 'skipped';
+          return;
+        }
+
+        try {
+          const results = await usdaFoodDataService.search(translatedQuery, {
+            limit: 6,
+          });
+          usdaProducts = await cacheExternalProducts(results, 'usda');
+        } catch (error) {
+          usdaStatus =
+            error instanceof UsdaFoodDataError ? error.code : 'unavailable';
+        }
+      })(),
+    ]);
   }
 
-  const merged = mergeProducts(localProducts, externalProducts).slice(0, 20);
+  const merged = mergeProducts(
+    localProducts,
+    openFoodFactsProducts,
+    usdaProducts
+  ).slice(0, 20);
 
   res.json({
     products: merged.map(serializeProduct),
     meta: {
       query,
+      translatedQuery,
       localCount: localProducts.length,
-      externalCount: externalProducts.length,
-      externalStatus,
+      externalCount: openFoodFactsProducts.length + usdaProducts.length,
+      openFoodFactsCount: openFoodFactsProducts.length,
+      usdaCount: usdaProducts.length,
+      // Kept for compatibility with older Flutter builds.
+      externalStatus: openFoodFactsStatus,
+      openFoodFactsStatus,
+      translationStatus,
+      usdaStatus,
     },
   });
 });
@@ -206,20 +263,25 @@ const createProduct = asyncHandler(async (req, res) => {
   });
 });
 
-const cacheExternalProducts = async (products) =>
+const cacheExternalProducts = async (
+  products,
+  externalSource = 'open_food_facts'
+) =>
   Promise.all(
     products.map(async (product) => {
-      const existingByBarcode = await FoodProduct.findOne({
-        barcode: product.barcode,
-        isPublic: true,
-      });
-      if (existingByBarcode) {
-        return existingByBarcode;
+      if (product.barcode) {
+        const existingByBarcode = await FoodProduct.findOne({
+          barcode: product.barcode,
+          isPublic: true,
+        });
+        if (existingByBarcode) {
+          return existingByBarcode;
+        }
       }
 
       return FoodProduct.findOneAndUpdate(
         {
-          externalSource: 'open_food_facts',
+          externalSource,
           externalId: product.externalId,
         },
         {
@@ -228,7 +290,7 @@ const cacheExternalProducts = async (products) =>
             aliases: [],
             searchTerms: buildSearchTerms(product),
             source: 'external',
-            externalSource: 'open_food_facts',
+            externalSource,
             isPublic: true,
           },
           $setOnInsert: { popularityScore: 0 },

@@ -59,7 +59,7 @@ const foodProductSchema = new mongoose.Schema(
     },
     externalSource: {
       type: String,
-      enum: ['nutriflux', 'open_food_facts'],
+      enum: ['nutriflux', 'open_food_facts', 'usda'],
     },
     externalId: {
       type: String,
