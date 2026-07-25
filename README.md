@@ -149,7 +149,9 @@ GET    /api/social/following
 GET    /api/social/followers
 ```
 
-Explore feed koristi cursor pagination: prvi zahtjev se šalje bez `cursor`
+Pretraga korisnika zahtijeva `search` od najmanje dva znaka i ne vraća listu
+svih naloga kada upit nije poslan. Explore feed koristi cursor pagination:
+prvi zahtjev se šalje bez `cursor`
 parametra, a sljedeći koristi `pagination.nextCursor` iz prethodnog odgovora.
 `feed=public` vraća javna jela, dok `feed=following` vraća dostupna jela autora
 koje prijavljeni korisnik prati. Profil drugog korisnika vraća samo javna jela

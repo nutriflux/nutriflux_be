@@ -38,16 +38,15 @@ const serializeUser = (user, relationship = {}) => ({
 const searchUsers = asyncHandler(async (req, res) => {
   const page = parsePage(req.query.page);
   const limit = parseLimit(req.query.limit, { defaultValue: 15, max: 30 });
-  const filter = { _id: { $ne: req.user._id } };
-
-  if (req.query.search) {
-    const search = ensureString(req.query.search, 'search', {
-      minLength: 2,
-      maxLength: 60,
-    });
-    const pattern = new RegExp(escapeRegex(search), 'i');
-    filter.$or = [{ name: pattern }, { email: pattern }];
-  }
+  const search = ensureString(req.query.search, 'search', {
+    minLength: 2,
+    maxLength: 60,
+  });
+  const pattern = new RegExp(escapeRegex(search), 'i');
+  const filter = {
+    _id: { $ne: req.user._id },
+    $or: [{ name: pattern }, { email: pattern }],
+  };
 
   const [users, total] = await Promise.all([
     User.find(filter)
