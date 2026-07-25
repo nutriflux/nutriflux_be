@@ -1,6 +1,9 @@
 const Recipe = require('../models/Recipe');
 const RecipeCollection = require('../models/RecipeCollection');
 const asyncHandler = require('../utils/asyncHandler');
+const {
+  getRecipeEngagementMap,
+} = require('../services/recipeEngagement.service');
 const { recipeAccessFilter } = require('../utils/accessFilters');
 const { serializeCollection } = require('../utils/recipeSerializer');
 const { createError, ensureString, requireFields } = require('../utils/validation');
@@ -51,6 +54,18 @@ const accessibleRecipes = async (collection, userId) => {
   );
 };
 
+const serializeCollectionWithEngagement = async (
+  collection,
+  viewerId,
+  recipes = []
+) => {
+  const engagementByRecipe = await getRecipeEngagementMap(recipes, viewerId);
+  return serializeCollection(collection, viewerId, {
+    recipes,
+    engagementByRecipe,
+  });
+};
+
 const createCollection = asyncHandler(async (req, res) => {
   const data = validateCollectionData(req.body);
   const collection = await RecipeCollection.create({
@@ -72,7 +87,11 @@ const getCollections = asyncHandler(async (req, res) => {
   const serialized = await Promise.all(
     collections.map(async (collection) => {
       const recipes = await accessibleRecipes(collection, req.user._id);
-      return serializeCollection(collection, req.user._id, { recipes });
+      return serializeCollectionWithEngagement(
+        collection,
+        req.user._id,
+        recipes
+      );
     })
   );
 
@@ -83,7 +102,11 @@ const getCollectionById = asyncHandler(async (req, res) => {
   const collection = await getOwnedCollection(req.params.id, req.user._id);
   const recipes = await accessibleRecipes(collection, req.user._id);
   res.json({
-    collection: serializeCollection(collection, req.user._id, { recipes }),
+    collection: await serializeCollectionWithEngagement(
+      collection,
+      req.user._id,
+      recipes
+    ),
   });
 });
 
@@ -94,7 +117,11 @@ const updateCollection = asyncHandler(async (req, res) => {
   const recipes = await accessibleRecipes(collection, req.user._id);
   res.json({
     message: 'Kolekcija je ažurirana.',
-    collection: serializeCollection(collection, req.user._id, { recipes }),
+    collection: await serializeCollectionWithEngagement(
+      collection,
+      req.user._id,
+      recipes
+    ),
   });
 });
 
@@ -115,7 +142,11 @@ const addRecipeToCollection = asyncHandler(async (req, res) => {
 
   res.json({
     message: 'Jelo je dodano u kolekciju.',
-    collection: serializeCollection(collection, req.user._id, { recipes }),
+    collection: await serializeCollectionWithEngagement(
+      collection,
+      req.user._id,
+      recipes
+    ),
   });
 });
 
@@ -127,7 +158,11 @@ const removeRecipeFromCollection = asyncHandler(async (req, res) => {
 
   res.json({
     message: 'Jelo je uklonjeno iz kolekcije.',
-    collection: serializeCollection(collection, req.user._id, { recipes }),
+    collection: await serializeCollectionWithEngagement(
+      collection,
+      req.user._id,
+      recipes
+    ),
   });
 });
 

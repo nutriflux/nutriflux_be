@@ -19,5 +19,6 @@ const recipeLikeSchema = new mongoose.Schema(
 );
 
 recipeLikeSchema.index({ user: 1, recipe: 1 }, { unique: true });
+recipeLikeSchema.index({ recipe: 1 });
 
 module.exports = mongoose.model('RecipeLike', recipeLikeSchema);

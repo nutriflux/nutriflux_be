@@ -4,6 +4,11 @@ const Recipe = require('../models/Recipe');
 const RecipeCollection = require('../models/RecipeCollection');
 const RecipeLike = require('../models/RecipeLike');
 const { ImageKitService } = require('../services/imageKit.service');
+const {
+  canViewerLikeRecipe,
+  getRecipeEngagement,
+  getRecipeEngagementMap,
+} = require('../services/recipeEngagement.service');
 const asyncHandler = require('../utils/asyncHandler');
 const { productAccessFilter, recipeAccessFilter } = require('../utils/accessFilters');
 const { calculateFromPer100, sumNutrition } = require('../utils/nutrition');
@@ -166,10 +171,14 @@ const createRecipe = asyncHandler(async (req, res) => {
       ...totals,
     });
     await populateRecipe(recipe);
+    const engagement = await getRecipeEngagement(recipe, req.user._id);
 
     return res.status(201).json({
       message: 'Jelo je uspješno kreirano.',
-      recipe: serializeRecipe(recipe, req.user._id, { detailed: true }),
+      recipe: serializeRecipe(recipe, req.user._id, {
+        detailed: true,
+        engagement,
+      }),
     });
   } catch (error) {
     if (uploadedImage?.fileId) {
@@ -200,9 +209,17 @@ const getRecipes = asyncHandler(async (req, res) => {
   const recipes = await Recipe.find({ $and: filters })
     .populate('author', 'name')
     .sort({ createdAt: -1 });
+  const engagementByRecipe = await getRecipeEngagementMap(
+    recipes,
+    req.user._id
+  );
 
   res.json({
-    recipes: recipes.map((recipe) => serializeRecipe(recipe, req.user._id)),
+    recipes: recipes.map((recipe) =>
+      serializeRecipe(recipe, req.user._id, {
+        engagement: engagementByRecipe.get(recipe.id),
+      })
+    ),
   });
 });
 
@@ -239,11 +256,17 @@ const getExploreRecipes = asyncHandler(async (req, res) => {
     .sort({ _id: -1 })
     .limit(limit + 1);
   const page = pageFromDocuments(documents, limit);
+  const engagementByRecipe = await getRecipeEngagementMap(
+    page.items,
+    req.user._id
+  );
 
   res.json({
     feed,
     recipes: page.items.map((recipe) =>
-      serializeRecipe(recipe, req.user._id)
+      serializeRecipe(recipe, req.user._id, {
+        engagement: engagementByRecipe.get(recipe.id),
+      })
     ),
     pagination: page.pagination,
   });
@@ -260,9 +283,13 @@ const getRecipeById = asyncHandler(async (req, res) => {
   if (!recipe) {
     throw createError('Jelo nije pronađeno.', 404);
   }
+  const engagement = await getRecipeEngagement(recipe, req.user._id);
 
   res.json({
-    recipe: serializeRecipe(recipe, req.user._id, { detailed: true }),
+    recipe: serializeRecipe(recipe, req.user._id, {
+      detailed: true,
+      engagement,
+    }),
   });
 });
 
@@ -308,10 +335,14 @@ const updateRecipe = asyncHandler(async (req, res) => {
   if (uploadedImage && oldFileId) {
     await imageKitService.deleteFile(oldFileId).catch(() => {});
   }
+  const engagement = await getRecipeEngagement(recipe, req.user._id);
 
   res.json({
     message: 'Jelo je uspješno ažurirano.',
-    recipe: serializeRecipe(recipe, req.user._id, { detailed: true }),
+    recipe: serializeRecipe(recipe, req.user._id, {
+      detailed: true,
+      engagement,
+    }),
   });
 });
 
@@ -352,34 +383,45 @@ const likeRecipe = asyncHandler(async (req, res) => {
     throw createError('Jelo nije pronađeno.', 404);
   }
 
-  const existingLike = await RecipeLike.findOne({
-    user: req.user._id,
-    recipe: recipe._id,
-  });
-
-  if (existingLike) {
-    return res.json({ message: 'Jelo je već označeno sa sviđa mi se.' });
+  if (!(await canViewerLikeRecipe(recipe, req.user._id))) {
+    const message =
+      recipe.visibility === 'private'
+        ? 'Privatno jelo nije moguće lajkovati.'
+        : 'Samo prijatelji autora mogu lajkovati ovo jelo.';
+    throw createError(message, 403);
   }
 
-  const like = await RecipeLike.create({
-    user: req.user._id,
-    recipe: recipe._id,
-  });
+  const result = await RecipeLike.updateOne(
+    { user: req.user._id, recipe: recipe._id },
+    { $setOnInsert: { user: req.user._id, recipe: recipe._id } },
+    { upsert: true }
+  );
+  const engagement = await getRecipeEngagement(recipe, req.user._id);
 
-  return res.status(201).json({ message: 'Jelo ti se sviđa.', like });
+  return res.status(result.upsertedCount ? 201 : 200).json({
+    message: result.upsertedCount
+      ? 'Jelo ti se sviđa.'
+      : 'Jelo je već označeno sa sviđa mi se.',
+    engagement,
+  });
 });
 
 const unlikeRecipe = asyncHandler(async (req, res) => {
-  const deletedLike = await RecipeLike.findOneAndDelete({
-    user: req.user._id,
-    recipe: req.params.id,
-  });
-
-  if (!deletedLike) {
-    throw createError('Oznaka sviđanja nije pronađena.', 404);
+  const recipe = await Recipe.findById(req.params.id);
+  if (!recipe) {
+    throw createError('Jelo nije pronađeno.', 404);
   }
 
-  res.json({ message: 'Oznaka sviđanja je uklonjena.' });
+  await RecipeLike.findOneAndDelete({
+    user: req.user._id,
+    recipe: recipe._id,
+  });
+  const engagement = await getRecipeEngagement(recipe, req.user._id);
+
+  res.json({
+    message: 'Oznaka sviđanja je uklonjena.',
+    engagement,
+  });
 });
 
 module.exports = {

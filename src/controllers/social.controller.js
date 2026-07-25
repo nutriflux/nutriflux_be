@@ -2,6 +2,9 @@ const Follow = require('../models/Follow');
 const Recipe = require('../models/Recipe');
 const User = require('../models/User');
 const asyncHandler = require('../utils/asyncHandler');
+const {
+  getRecipeEngagementMap,
+} = require('../services/recipeEngagement.service');
 const { recipeAccessFilter } = require('../utils/accessFilters');
 const {
   cursorFilter,
@@ -137,10 +140,16 @@ const getUserRecipes = asyncHandler(async (req, res) => {
     .sort({ _id: -1 })
     .limit(limit + 1);
   const page = pageFromDocuments(documents, limit);
+  const engagementByRecipe = await getRecipeEngagementMap(
+    page.items,
+    req.user._id
+  );
 
   res.json({
     recipes: page.items.map((recipe) =>
-      serializeRecipe(recipe, req.user._id)
+      serializeRecipe(recipe, req.user._id, {
+        engagement: engagementByRecipe.get(recipe.id),
+      })
     ),
     pagination: page.pagination,
   });

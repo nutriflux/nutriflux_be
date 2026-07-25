@@ -14,7 +14,11 @@ const nutritionValues = (recipe) => ({
   fat: recipe.totalFat || 0,
 });
 
-const serializeRecipe = (recipe, viewerId, { detailed = false } = {}) => {
+const serializeRecipe = (
+  recipe,
+  viewerId,
+  { detailed = false, engagement = {} } = {}
+) => {
   const totals = nutritionValues(recipe);
   const servings = recipe.servings || 1;
   const serialized = {
@@ -36,6 +40,9 @@ const serializeRecipe = (recipe, viewerId, { detailed = false } = {}) => {
     ingredientCount: recipe.ingredients?.length || 0,
     author: serializeAuthor(recipe.author),
     isMine: idOf(recipe.author) === viewerId.toString(),
+    likeCount: engagement.likeCount || 0,
+    likedByMe: Boolean(engagement.likedByMe),
+    canLike: Boolean(engagement.canLike),
     createdAt: recipe.createdAt,
     updatedAt: recipe.updatedAt,
   };
@@ -59,7 +66,11 @@ const serializeRecipe = (recipe, viewerId, { detailed = false } = {}) => {
   return serialized;
 };
 
-const serializeCollection = (collection, viewerId, { recipes = [] } = {}) => ({
+const serializeCollection = (
+  collection,
+  viewerId,
+  { recipes = [], engagementByRecipe = new Map() } = {}
+) => ({
   id: idOf(collection),
   name: collection.name,
   description: collection.description || '',
@@ -68,7 +79,11 @@ const serializeCollection = (collection, viewerId, { recipes = [] } = {}) => ({
     .map((recipe) => recipe.imageThumbnailUrl || recipe.imageUrl)
     .filter(Boolean)
     .slice(0, 4),
-  recipes: recipes.map((recipe) => serializeRecipe(recipe, viewerId)),
+  recipes: recipes.map((recipe) =>
+    serializeRecipe(recipe, viewerId, {
+      engagement: engagementByRecipe.get(idOf(recipe)),
+    })
+  ),
   createdAt: collection.createdAt,
   updatedAt: collection.updatedAt,
 });
