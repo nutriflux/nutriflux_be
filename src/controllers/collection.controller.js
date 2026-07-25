@@ -47,7 +47,7 @@ const accessibleRecipes = async (collection, userId) => {
   const recipes = await Recipe.find({
     _id: { $in: collection.recipes },
     ...(await recipeAccessFilter(userId)),
-  }).populate('author', 'name');
+  }).populate('author', 'name avatarUrl avatarThumbnailUrl');
   const order = new Map(collection.recipes.map((id, index) => [id.toString(), index]));
   return recipes.sort(
     (first, second) => order.get(first.id) - order.get(second.id)

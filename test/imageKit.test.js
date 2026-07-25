@@ -57,3 +57,33 @@ test('ImageKit delete targets the stored file ID', async () => {
   );
   assert.equal(captured.options.method, 'DELETE');
 });
+
+test('avatar upload uses the dedicated user folder', async () => {
+  let uploadedFolder;
+  const service = new ImageKitService({
+    privateKey: 'private_test_key',
+    fetchImpl: async (_url, options) => {
+      uploadedFolder = options.body.get('folder');
+      return new Response(
+        JSON.stringify({
+          fileId: 'avatar-123',
+          url: 'https://ik.imagekit.io/demo/avatar.jpg',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    },
+  });
+
+  const result = await service.uploadAvatar(
+    {
+      buffer: Buffer.from('avatar'),
+      mimetype: 'image/jpeg',
+      originalname: 'moja slika.jpg',
+    },
+    'user-1'
+  );
+
+  assert.equal(uploadedFolder, '/nutriflux/avatars/user-1');
+  assert.equal(result.fileId, 'avatar-123');
+  assert.equal(result.thumbnailUrl, result.url);
+});

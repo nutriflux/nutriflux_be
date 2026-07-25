@@ -32,6 +32,8 @@ const relationshipFor = async (viewerId, userId) => {
 const serializeUser = (user, relationship = {}) => ({
   id: user._id.toString(),
   name: user.name,
+  avatarUrl: user.avatarUrl || null,
+  avatarThumbnailUrl: user.avatarThumbnailUrl || user.avatarUrl || null,
   createdAt: user.createdAt,
   isFollowing: Boolean(relationship.isFollowing),
   isFollowedBy: Boolean(relationship.isFollowedBy),
@@ -53,7 +55,7 @@ const searchUsers = asyncHandler(async (req, res) => {
 
   const [users, total] = await Promise.all([
     User.find(filter)
-      .select('name createdAt')
+      .select('name avatarUrl avatarThumbnailUrl createdAt')
       .sort({ name: 1, _id: 1 })
       .skip((page - 1) * limit)
       .limit(limit),
@@ -97,7 +99,9 @@ const searchUsers = asyncHandler(async (req, res) => {
 });
 
 const getUserProfile = asyncHandler(async (req, res) => {
-  const user = await User.findById(req.params.userId).select('name createdAt');
+  const user = await User.findById(req.params.userId).select(
+    'name avatarUrl avatarThumbnailUrl createdAt'
+  );
   if (!user) {
     throw createError('Korisnik nije pronađen.', 404);
   }
@@ -136,7 +140,7 @@ const getUserRecipes = asyncHandler(async (req, res) => {
       cursorFilter(req.query.cursor),
     ],
   })
-    .populate('author', 'name')
+    .populate('author', 'name avatarUrl avatarThumbnailUrl')
     .sort({ _id: -1 })
     .limit(limit + 1);
   const page = pageFromDocuments(documents, limit);
@@ -162,7 +166,9 @@ const followUser = asyncHandler(async (req, res) => {
     throw createError('Ne možeš pratiti samoga sebe.', 400);
   }
 
-  const targetUser = await User.findById(userId).select('name createdAt');
+  const targetUser = await User.findById(userId).select(
+    'name avatarUrl avatarThumbnailUrl createdAt'
+  );
   if (!targetUser) {
     throw createError('Korisnik nije pronađen.', 404);
   }
@@ -182,7 +188,7 @@ const followUser = asyncHandler(async (req, res) => {
 
 const unfollowUser = asyncHandler(async (req, res) => {
   const targetUser = await User.findById(req.params.userId).select(
-    'name createdAt'
+    'name avatarUrl avatarThumbnailUrl createdAt'
   );
   if (!targetUser) {
     throw createError('Korisnik nije pronađen.', 404);
@@ -201,38 +207,98 @@ const unfollowUser = asyncHandler(async (req, res) => {
 });
 
 const getFollowing = asyncHandler(async (req, res) => {
-  const follows = await Follow.find({ follower: req.user._id })
-    .populate('following', 'name createdAt')
-    .sort({ createdAt: -1 });
+  const page = parsePage(req.query.page);
+  const limit = parseLimit(req.query.limit, {
+    defaultValue: 20,
+    max: 50,
+  });
+  const filter = { follower: req.user._id };
+  const [follows, total] = await Promise.all([
+    Follow.find(filter)
+      .populate(
+        'following',
+        'name avatarUrl avatarThumbnailUrl createdAt'
+      )
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit),
+    Follow.countDocuments(filter),
+  ]);
+  const users = follows
+    .map((follow) => follow.following)
+    .filter(Boolean);
+  const followedBackIds = new Set(
+    (
+      await Follow.find({
+        follower: { $in: users.map((user) => user._id) },
+        following: req.user._id,
+      }).distinct('follower')
+    ).map((id) => id.toString())
+  );
 
   res.json({
-    following: follows
-      .filter((follow) => follow.following)
-      .map((follow) =>
-        serializeUser(follow.following, {
-          isFollowing: true,
-          isFollowedBy: false,
-          isMutual: false,
-        })
-      ),
+    following: users.map((user) => {
+      const isFollowedBy = followedBackIds.has(user.id);
+      return serializeUser(user, {
+        isFollowing: true,
+        isFollowedBy,
+        isMutual: isFollowedBy,
+      });
+    }),
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+      hasMore: page * limit < total,
+    },
   });
 });
 
 const getFollowers = asyncHandler(async (req, res) => {
-  const follows = await Follow.find({ following: req.user._id })
-    .populate('follower', 'name createdAt')
-    .sort({ createdAt: -1 });
+  const page = parsePage(req.query.page);
+  const limit = parseLimit(req.query.limit, {
+    defaultValue: 20,
+    max: 50,
+  });
+  const filter = { following: req.user._id };
+  const [follows, total] = await Promise.all([
+    Follow.find(filter)
+      .populate(
+        'follower',
+        'name avatarUrl avatarThumbnailUrl createdAt'
+      )
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * limit)
+      .limit(limit),
+    Follow.countDocuments(filter),
+  ]);
+  const users = follows.map((follow) => follow.follower).filter(Boolean);
+  const followingIds = new Set(
+    (
+      await Follow.find({
+        follower: req.user._id,
+        following: { $in: users.map((user) => user._id) },
+      }).distinct('following')
+    ).map((id) => id.toString())
+  );
 
   res.json({
-    followers: follows
-      .filter((follow) => follow.follower)
-      .map((follow) =>
-        serializeUser(follow.follower, {
-          isFollowing: false,
-          isFollowedBy: true,
-          isMutual: false,
-        })
-      ),
+    followers: users.map((user) => {
+      const isFollowing = followingIds.has(user.id);
+      return serializeUser(user, {
+        isFollowing,
+        isFollowedBy: true,
+        isMutual: isFollowing,
+      });
+    }),
+    pagination: {
+      page,
+      limit,
+      total,
+      totalPages: Math.ceil(total / limit),
+      hasMore: page * limit < total,
+    },
   });
 });
 

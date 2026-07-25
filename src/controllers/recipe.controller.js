@@ -143,7 +143,7 @@ const getRecipeTotals = (ingredients) => {
 
 const populateRecipe = (recipe) =>
   recipe.populate([
-    { path: 'author', select: 'name' },
+    { path: 'author', select: 'name avatarUrl avatarThumbnailUrl' },
     { path: 'ingredients.product' },
   ]);
 
@@ -207,7 +207,7 @@ const getRecipes = asyncHandler(async (req, res) => {
   }
 
   const recipes = await Recipe.find({ $and: filters })
-    .populate('author', 'name')
+    .populate('author', 'name avatarUrl avatarThumbnailUrl')
     .sort({ createdAt: -1 });
   const engagementByRecipe = await getRecipeEngagementMap(
     recipes,
@@ -252,7 +252,7 @@ const getExploreRecipes = asyncHandler(async (req, res) => {
   }
 
   const documents = await Recipe.find({ $and: filters })
-    .populate('author', 'name')
+    .populate('author', 'name avatarUrl avatarThumbnailUrl')
     .sort({ _id: -1 })
     .limit(limit + 1);
   const page = pageFromDocuments(documents, limit);
@@ -277,7 +277,7 @@ const getRecipeById = asyncHandler(async (req, res) => {
     _id: req.params.id,
     ...(await recipeAccessFilter(req.user._id)),
   })
-    .populate('author', 'name')
+    .populate('author', 'name avatarUrl avatarThumbnailUrl')
     .populate('ingredients.product');
 
   if (!recipe) {

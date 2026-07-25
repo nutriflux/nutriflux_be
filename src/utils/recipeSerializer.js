@@ -5,6 +5,8 @@ const idOf = (value) => value?._id?.toString?.() || value?.toString?.() || '';
 const serializeAuthor = (author) => ({
   id: idOf(author),
   name: author?.name || '',
+  avatarUrl: author?.avatarUrl || null,
+  avatarThumbnailUrl: author?.avatarThumbnailUrl || author?.avatarUrl || null,
 });
 
 const nutritionValues = (recipe) => ({

@@ -9,6 +9,16 @@ const userSchema = new mongoose.Schema(
       minlength: 2,
       maxlength: 60,
     },
+    firstName: {
+      type: String,
+      trim: true,
+      maxlength: 60,
+    },
+    lastName: {
+      type: String,
+      trim: true,
+      maxlength: 60,
+    },
     email: {
       type: String,
       required: true,
@@ -20,6 +30,19 @@ const userSchema = new mongoose.Schema(
     password: {
       type: String,
       required: true,
+      select: false,
+    },
+    avatarUrl: {
+      type: String,
+      trim: true,
+    },
+    avatarThumbnailUrl: {
+      type: String,
+      trim: true,
+    },
+    avatarFileId: {
+      type: String,
+      trim: true,
       select: false,
     },
   },

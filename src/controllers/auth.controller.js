@@ -20,6 +20,8 @@ const getPublicUser = (user) => ({
   id: user._id,
   name: user.name,
   email: user.email,
+  avatarUrl: user.avatarUrl || null,
+  avatarThumbnailUrl: user.avatarThumbnailUrl || user.avatarUrl || null,
   createdAt: user.createdAt,
   updatedAt: user.updatedAt,
 });

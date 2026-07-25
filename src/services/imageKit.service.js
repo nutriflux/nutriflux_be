@@ -32,18 +32,33 @@ class ImageKitService {
   }
 
   async uploadRecipeImage(file, userId) {
-    if (!file?.buffer || !file?.mimetype) {
-      throw createError('Slika jela nije ispravna.', 400);
-    }
+    return this.uploadImage(file, {
+      folder: `/nutriflux/recipes/${userId}`,
+      fallbackName: 'recipe.jpg',
+      invalidMessage: 'Slika jela nije ispravna.',
+    });
+  }
 
+  async uploadAvatar(file, userId) {
+    return this.uploadImage(file, {
+      folder: `/nutriflux/avatars/${userId}`,
+      fallbackName: 'avatar.jpg',
+      invalidMessage: 'Profilna slika nije ispravna.',
+    });
+  }
+
+  async uploadImage(file, { folder, fallbackName, invalidMessage }) {
+    if (!file?.buffer || !file?.mimetype) {
+      throw createError(invalidMessage, 400);
+    }
     const form = new FormData();
-    const safeOriginalName = (file.originalname || 'recipe.jpg').replace(
+    const safeOriginalName = (file.originalname || fallbackName).replace(
       /[^a-zA-Z0-9._-]/g,
       '-'
     );
     form.append('file', new Blob([file.buffer], { type: file.mimetype }));
     form.append('fileName', `${Date.now()}-${safeOriginalName}`);
-    form.append('folder', `/nutriflux/recipes/${userId}`);
+    form.append('folder', folder);
     form.append('useUniqueFileName', 'true');
 
     let response;
