@@ -112,6 +112,8 @@ Recipes:
 ```text
 GET    /api/recipes?search=salad
 GET    /api/recipes?mine=true
+GET    /api/recipes/explore?feed=public&limit=10
+GET    /api/recipes/explore?feed=following&limit=10&cursor=<recipeId>
 POST   /api/recipes (JSON ili multipart: `payload` JSON + `image`)
 GET    /api/recipes/:id
 PUT    /api/recipes/:id
@@ -138,12 +140,21 @@ tek nakon što korisnik pritisne `Gotovo`.
 Social:
 
 ```text
-GET    /api/social/users?search=test
+GET    /api/social/users?search=test&page=1&limit=15
+GET    /api/social/users/:userId
+GET    /api/social/users/:userId/recipes?limit=10&cursor=<recipeId>
 POST   /api/social/follow/:userId
 DELETE /api/social/follow/:userId
 GET    /api/social/following
 GET    /api/social/followers
 ```
+
+Explore feed koristi cursor pagination: prvi zahtjev se šalje bez `cursor`
+parametra, a sljedeći koristi `pagination.nextCursor` iz prethodnog odgovora.
+`feed=public` vraća javna jela, dok `feed=following` vraća dostupna jela autora
+koje prijavljeni korisnik prati. Profil drugog korisnika vraća samo javna jela
+i ona s ograničenom vidljivošću za koja stvarni follow odnos daje pristup.
+Email adresa se ne izlaže kroz korisničku pretragu ili javni profil.
 
 Collections:
 

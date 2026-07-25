@@ -3,6 +3,8 @@ const {
   followUser,
   getFollowers,
   getFollowing,
+  getUserProfile,
+  getUserRecipes,
   searchUsers,
   unfollowUser,
 } = require('../controllers/social.controller');
@@ -13,6 +15,8 @@ const router = express.Router();
 router.use(protect);
 
 router.get('/users', searchUsers);
+router.get('/users/:userId', getUserProfile);
+router.get('/users/:userId/recipes', getUserRecipes);
 router.post('/follow/:userId', followUser);
 router.delete('/follow/:userId', unfollowUser);
 router.get('/following', getFollowing);

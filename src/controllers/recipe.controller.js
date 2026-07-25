@@ -1,4 +1,5 @@
 const FoodProduct = require('../models/FoodProduct');
+const Follow = require('../models/Follow');
 const Recipe = require('../models/Recipe');
 const RecipeCollection = require('../models/RecipeCollection');
 const RecipeLike = require('../models/RecipeLike');
@@ -6,6 +7,11 @@ const { ImageKitService } = require('../services/imageKit.service');
 const asyncHandler = require('../utils/asyncHandler');
 const { productAccessFilter, recipeAccessFilter } = require('../utils/accessFilters');
 const { calculateFromPer100, sumNutrition } = require('../utils/nutrition');
+const {
+  cursorFilter,
+  pageFromDocuments,
+  parseLimit,
+} = require('../utils/pagination');
 const { serializeRecipe } = require('../utils/recipeSerializer');
 const {
   createError,
@@ -200,6 +206,49 @@ const getRecipes = asyncHandler(async (req, res) => {
   });
 });
 
+const getExploreRecipes = asyncHandler(async (req, res) => {
+  const feed = ensureOneOf(req.query.feed || 'public', 'feed', [
+    'public',
+    'following',
+  ]);
+  const limit = parseLimit(req.query.limit);
+  const filters = [cursorFilter(req.query.cursor)];
+
+  if (feed === 'public') {
+    filters.push({ visibility: 'public' });
+  } else {
+    const followedAuthorIds = await Follow.find({
+      follower: req.user._id,
+    }).distinct('following');
+    filters.push(
+      { author: { $in: followedAuthorIds } },
+      await recipeAccessFilter(req.user._id)
+    );
+  }
+
+  if (req.query.search) {
+    const search = ensureString(req.query.search, 'search', {
+      minLength: 2,
+      maxLength: 80,
+    });
+    filters.push({ name: { $regex: search, $options: 'i' } });
+  }
+
+  const documents = await Recipe.find({ $and: filters })
+    .populate('author', 'name')
+    .sort({ _id: -1 })
+    .limit(limit + 1);
+  const page = pageFromDocuments(documents, limit);
+
+  res.json({
+    feed,
+    recipes: page.items.map((recipe) =>
+      serializeRecipe(recipe, req.user._id)
+    ),
+    pagination: page.pagination,
+  });
+});
+
 const getRecipeById = asyncHandler(async (req, res) => {
   const recipe = await Recipe.findOne({
     _id: req.params.id,
@@ -339,6 +388,7 @@ module.exports = {
   deleteRecipe,
   getRecipeById,
   getRecipes,
+  getExploreRecipes,
   likeRecipe,
   unlikeRecipe,
   updateRecipe,

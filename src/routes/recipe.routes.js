@@ -4,6 +4,7 @@ const {
   deleteRecipe,
   getRecipeById,
   getRecipes,
+  getExploreRecipes,
   likeRecipe,
   unlikeRecipe,
   updateRecipe,
@@ -16,6 +17,7 @@ const router = express.Router();
 router.use(protect);
 
 router.get('/', getRecipes);
+router.get('/explore', getExploreRecipes);
 router.post('/', recipeImageUpload.single('image'), createRecipe);
 router.get('/:id', getRecipeById);
 router.put('/:id', recipeImageUpload.single('image'), updateRecipe);

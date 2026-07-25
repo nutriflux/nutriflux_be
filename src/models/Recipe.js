@@ -122,6 +122,8 @@ const recipeSchema = new mongoose.Schema(
 
 recipeSchema.index({ author: 1 });
 recipeSchema.index({ author: 1, createdAt: -1 });
+recipeSchema.index({ visibility: 1, _id: -1 });
+recipeSchema.index({ author: 1, visibility: 1, _id: -1 });
 recipeSchema.index({ visibility: 1 });
 recipeSchema.index({ name: 'text' });
 
