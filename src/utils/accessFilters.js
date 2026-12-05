@@ -1,7 +1,11 @@
 const Follow = require('../models/Follow');
 
 const productAccessFilter = (userId) => ({
-  $or: [{ isPublic: true }, { source: 'external' }, { createdBy: userId }],
+  $or: [
+    { isPublic: true, source: { $ne: 'manual' } },
+    { source: 'external' },
+    { createdBy: userId },
+  ],
 });
 
 const recipeAccessFilter = async (userId) => {

@@ -126,7 +126,7 @@ const updateCollection = asyncHandler(async (req, res) => {
 });
 
 const addRecipeToCollection = asyncHandler(async (req, res) => {
-  const collection = await getOwnedCollection(req.params.id, req.user._id);
+  const ownedCollection = await getOwnedCollection(req.params.id, req.user._id);
   const recipe = await Recipe.findOne({
     _id: req.params.recipeId,
     ...(await recipeAccessFilter(req.user._id)),
@@ -136,8 +136,19 @@ const addRecipeToCollection = asyncHandler(async (req, res) => {
     throw createError('Jelo nije pronađeno.', 404);
   }
 
-  collection.recipes.addToSet(recipe._id);
-  await collection.save();
+  const collection = await RecipeCollection.findOneAndUpdate(
+    {
+      _id: ownedCollection._id,
+      user: req.user._id,
+      recipes: { $ne: recipe._id },
+    },
+    { $addToSet: { recipes: recipe._id } },
+    { new: true }
+  );
+  if (!collection) {
+    await getOwnedCollection(req.params.id, req.user._id);
+    throw createError('Jelo je već u ovoj kolekciji.', 409);
+  }
   const recipes = await accessibleRecipes(collection, req.user._id);
 
   res.json({

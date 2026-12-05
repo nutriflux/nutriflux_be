@@ -78,6 +78,10 @@ class OpenFoodFactsService {
         'brands',
         'categories',
         'nutriments',
+        'product_quantity_unit',
+        'serving_quantity_unit',
+        'quantity',
+        'serving_size',
         'image_front_small_url',
       ].join(',')
     );
@@ -138,6 +142,10 @@ class OpenFoodFactsService {
         'brands',
         'categories',
         'nutriments',
+        'product_quantity_unit',
+        'serving_quantity_unit',
+        'quantity',
+        'serving_size',
         'image_front_small_url',
       ].join(',')
     );
@@ -243,6 +251,13 @@ const mapOpenFoodFactsHit = (hit) => {
     return null;
   }
 
+  // OFF uses the _100g suffix for values per 100 ml on liquid products.
+  const unitType =
+    quantityBasis(hit.product_quantity_unit) ||
+    quantityBasis(hit.quantity) ||
+    quantityBasis(hit.serving_quantity_unit) ||
+    quantityBasis(hit.serving_size);
+
   return {
     externalId,
     barcode: externalId,
@@ -254,12 +269,22 @@ const mapOpenFoodFactsHit = (hit) => {
     proteinPer100,
     carbsPer100,
     fatPer100,
-    unitType: 'g',
+    unitType: unitType || 'g',
+    ...(unitType && { nutritionBasisChecked: true }),
   };
 };
 
+const quantityBasis = (value) => {
+  const text = stringValue(value);
+  if (!text) return undefined;
+  const unit = /^(ml|cl|dl|l|g|kg|mg)$/i.exec(text)?.[1] ||
+    /\d\s*(ml|cl|dl|l|g|kg|mg)\b/i.exec(text)?.[1];
+  if (!unit) return undefined;
+  return unit.toLowerCase().endsWith('l') ? 'ml' : 'g';
+};
+
 const nutritionNumber = (value) => {
-  const number = typeof value === 'number' ? value : Number(value);
+  const number = typeof value === 'number' ? value : Number(stringValue(value));
   return Number.isFinite(number) && number >= 0 ? roundNutrition(number) : null;
 };
 

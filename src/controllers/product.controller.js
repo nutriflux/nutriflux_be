@@ -21,6 +21,7 @@ const {
 const {
   createError,
   ensureNonNegativeNumber,
+  ensureOneOf,
   ensureString,
   requireFields,
 } = require('../utils/validation');
@@ -64,23 +65,28 @@ const searchProducts = asyncHandler(async (req, res) => {
   const normalizedQuery = normalizeSearchText(query);
   const originalPattern = new RegExp(escapeRegex(query), 'i');
   const normalizedPattern = new RegExp(escapeRegex(normalizedQuery), 'i');
-  const accessFilter = productAccessFilter(req.user._id);
-
-  const localProducts = await FoodProduct.find({
-    $and: [
-      accessFilter,
-      {
-        $or: [
-          { name: originalPattern },
-          { aliases: originalPattern },
-          { brand: originalPattern },
-          { searchTerms: normalizedPattern },
-        ],
-      },
+  const matchesQuery = {
+    $or: [
+      { name: originalPattern },
+      { aliases: originalPattern },
+      { brand: originalPattern },
+      { searchTerms: normalizedPattern },
     ],
-  })
-    .sort({ popularityScore: -1, name: 1 })
-    .limit(8);
+  };
+  const [ownedProducts, catalogProducts] = await Promise.all([
+    FoodProduct.find({ ...matchesQuery, createdBy: req.user._id, source: 'manual' })
+      .sort({ name: 1, _id: 1 })
+      .limit(8),
+    FoodProduct.find({
+      $and: [
+        productAccessFilter(req.user._id),
+        matchesQuery,
+        { $nor: [{ createdBy: req.user._id, source: 'manual' }] },
+      ],
+    })
+      .sort({ popularityScore: -1, name: 1 })
+      .limit(8),
+  ]);
 
   const externalSearchEnabled = req.query.external !== 'false';
   let openFoodFactsProducts = [];
@@ -131,18 +137,24 @@ const searchProducts = asyncHandler(async (req, res) => {
     ]);
   }
 
-  const merged = mergeProducts(
-    localProducts,
-    openFoodFactsProducts,
-    usdaProducts
-  ).slice(0, 20);
+  const refreshedProducts = new Map(
+    openFoodFactsProducts.map((product) => [product.id, product])
+  );
+  const merged = [
+    ...ownedProducts,
+    ...mergeProducts(
+      catalogProducts.map((product) => refreshedProducts.get(product.id) || product),
+      openFoodFactsProducts,
+      usdaProducts
+    ),
+  ].slice(0, 20);
 
   res.json({
     products: merged.map(serializeProduct),
     meta: {
       query,
       translatedQuery,
-      localCount: localProducts.length,
+      localCount: ownedProducts.length + catalogProducts.length,
       externalCount: openFoodFactsProducts.length + usdaProducts.length,
       openFoodFactsCount: openFoodFactsProducts.length,
       usdaCount: usdaProducts.length,
@@ -168,11 +180,15 @@ const getProductByBarcode = asyncHandler(async (req, res) => {
     barcode,
     ...productAccessFilter(req.user._id),
   });
-  if (localProduct) {
-    return res.json({
-      product: serializeProduct(localProduct),
-      meta: { barcode, provider: 'nutriflux' },
-    });
+  const isLegacyOpenFoodFactsProduct =
+    localProduct?.externalSource === 'open_food_facts' &&
+    !localProduct.nutritionBasisChecked;
+  const localResponse = () => res.json({
+    product: serializeProduct(localProduct),
+    meta: { barcode, provider: 'nutriflux' },
+  });
+  if (localProduct && !isLegacyOpenFoodFactsProduct) {
+    return localResponse();
   }
 
   let externalProduct;
@@ -180,6 +196,7 @@ const getProductByBarcode = asyncHandler(async (req, res) => {
     externalProduct = await openFoodFactsService.lookupBarcode(barcode);
   } catch (error) {
     if (error instanceof ExternalFoodSearchError) {
+      if (localProduct) return localResponse();
       throw createError(
         error.code === 'rate_limited'
           ? 'Servis za barkod je trenutno zauzet. Pokušaj ponovo uskoro.'
@@ -191,10 +208,13 @@ const getProductByBarcode = asyncHandler(async (req, res) => {
   }
 
   if (!externalProduct) {
+    if (localProduct) return localResponse();
     throw createError('Proizvod s ovim barkodom nije pronađen.', 404);
   }
 
-  const [cachedProduct] = await cacheExternalProducts([externalProduct]);
+  const [cachedProduct] = await cacheExternalProducts([
+    { ...externalProduct, nutritionBasisChecked: true },
+  ]);
   return res.json({
     product: serializeProduct(cachedProduct),
     meta: { barcode, provider: 'open_food_facts' },
@@ -227,6 +247,8 @@ const createProduct = asyncHandler(async (req, res) => {
   ensureNonNegativeNumber(proteinPer100, 'proteinPer100');
   ensureNonNegativeNumber(carbsPer100, 'carbsPer100');
   ensureNonNegativeNumber(fatPer100, 'fatPer100');
+  const normalizedName = ensureString(name, 'name', { minLength: 2, maxLength: 120 });
+  const normalizedUnit = ensureOneOf(unitType ?? 'g', 'unitType', ['g', 'ml', 'piece']);
 
   const normalizedAliases = Array.isArray(aliases)
     ? aliases
@@ -236,13 +258,13 @@ const createProduct = asyncHandler(async (req, res) => {
         .slice(0, 20)
     : [];
   const product = await FoodProduct.create({
-    name,
+    name: normalizedName,
     barcode,
     category,
     brand,
     aliases: normalizedAliases,
     searchTerms: buildSearchTerms({
-      name,
+      name: normalizedName,
       aliases: normalizedAliases,
       brand,
       category,
@@ -251,7 +273,7 @@ const createProduct = asyncHandler(async (req, res) => {
     proteinPer100,
     carbsPer100,
     fatPer100,
-    unitType,
+    unitType: normalizedUnit,
     source: 'manual',
     createdBy: req.user._id,
     isPublic: false,
@@ -273,12 +295,15 @@ const cacheExternalProducts = async (
         const existingByBarcode = await FoodProduct.findOne({
           barcode: product.barcode,
           isPublic: true,
+          source: { $ne: 'manual' },
         });
-        if (existingByBarcode) {
+        if (existingByBarcode && existingByBarcode.externalSource !== externalSource) {
           return existingByBarcode;
         }
       }
 
+      const { unitType, ...values } = product;
+      const unitUpdate = externalSource !== 'open_food_facts' || product.nutritionBasisChecked;
       return FoodProduct.findOneAndUpdate(
         {
           externalSource,
@@ -286,7 +311,8 @@ const cacheExternalProducts = async (
         },
         {
           $set: {
-            ...product,
+            ...values,
+            ...(unitUpdate && { unitType }),
             aliases: [],
             searchTerms: buildSearchTerms(product),
             source: 'external',
@@ -305,9 +331,8 @@ const mergeProducts = (...productGroups) => {
   const identifiers = new Set();
 
   productGroups.flat().forEach((product) => {
-    const identifier =
-      product.barcode ||
-      `${normalizeSearchText(product.name)}:${normalizeSearchText(product.brand)}`;
+    const identifier = product.barcode ||
+      `${normalizeSearchText(product.name)}:${normalizeSearchText(product.brand)}:${product.unitType}`;
     if (!identifiers.has(identifier)) {
       identifiers.add(identifier);
       merged.push(product);

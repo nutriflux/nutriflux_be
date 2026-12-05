@@ -52,6 +52,7 @@ const foodProductSchema = new mongoose.Schema(
       enum: ['g', 'ml', 'piece'],
       default: 'g',
     },
+    nutritionBasisChecked: Boolean,
     source: {
       type: String,
       enum: ['external', 'manual', 'curated'],

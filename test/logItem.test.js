@@ -3,7 +3,9 @@ const assert = require('node:assert/strict');
 const mongoose = require('mongoose');
 
 const DailyLog = require('../src/models/DailyLog');
-const { replaceMealItemsInLog } = require('../src/controllers/log.controller');
+const Follow = require('../src/models/Follow');
+const Recipe = require('../src/models/Recipe');
+const { replaceMealItems, replaceMealItemsInLog } = require('../src/controllers/log.controller');
 const { buildSnapshotLogItem } = require('../src/utils/logItem');
 
 const validItem = {
@@ -121,4 +123,64 @@ test('replaceMealItemsInLog removes an emptied meal and keeps other meals', () =
 
   assert.deepEqual(log.meals.map((meal) => meal.type), ['snack']);
   assert.equal(log.totalCalories, 95.13);
+});
+
+test('saving a meal computes new recipe portions and preserves logged nutrition', async (t) => {
+  const userId = new mongoose.Types.ObjectId();
+  const recipeId = new mongoose.Types.ObjectId();
+  const date = '2026-07-18';
+  const log = new DailyLog({
+    user: userId,
+    date,
+    meals: [{
+      type: 'dinner',
+      items: [{
+        itemType: 'recipe',
+        recipe: recipeId,
+        nameSnapshot: 'Salata',
+        quantity: 1,
+        unitType: 'serving',
+        calories: 100,
+        protein: 2,
+        carbs: 3,
+        fat: 4,
+      }],
+    }],
+  });
+  const oldItemId = log.meals[0].items[0]._id.toString();
+  t.mock.method(DailyLog, 'findOne', async () => log);
+  t.mock.method(log, 'save', async () => log);
+  t.mock.method(Follow, 'find', () => ({ distinct: async () => [] }));
+  t.mock.method(Recipe, 'findOne', async (filter) => {
+    assert.equal(filter._id, recipeId.toString());
+    assert.ok(filter.$or.some((rule) => rule.visibility === 'public'));
+    return {
+      _id: recipeId,
+      name: 'Salata',
+      servings: 4,
+      totalCalories: 800,
+      totalProtein: 20,
+      totalCarbs: 60,
+      totalFat: 40,
+    };
+  });
+
+  await replaceMealItems({
+    user: { _id: userId },
+    params: { mealType: 'dinner' },
+    body: {
+      date,
+      items: [
+        { itemId: oldItemId },
+        { itemType: 'recipe', recipeId: recipeId.toString(), quantity: 1.5 },
+        validItem,
+      ],
+    },
+  }, { json: (response) => assert.equal(response.log, log) }, assert.fail);
+
+  assert.equal(log.validateSync(), undefined);
+  assert.deepEqual(log.meals[0].items.map((item) => item.calories), [100, 300, 95.13]);
+  assert.equal(log.totalCalories, 495.13);
+  assert.equal(log.meals[0].items[0]._id.toString(), oldItemId);
+  assert.equal(log.meals[0].items[1].unitType, 'serving');
 });

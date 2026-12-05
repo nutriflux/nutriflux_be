@@ -30,9 +30,12 @@ const openFoodFactsPayload = {
   ],
 };
 
-test('common catalog contains 30 unique, valid seed products', () => {
-  assert.equal(commonProducts.length, 30);
-  assert.equal(new Set(commonProducts.map((product) => product.key)).size, 30);
+test('common catalog contains unique, valid seed products', () => {
+  assert.ok(commonProducts.some((product) => product.aliases.includes('mrkva')));
+  assert.equal(
+    new Set(commonProducts.map((product) => product.key)).size,
+    commonProducts.length
+  );
 
   commonProducts.forEach((product) => {
     assert.ok(product.name);
@@ -75,6 +78,31 @@ test('Open Food Facts mapper keeps only complete nutrition results', () => {
       nutriments: { 'energy-kcal_100g': 443 },
     }),
     null
+  );
+});
+
+test('Open Food Facts uses milliliters when the product has a volume basis', () => {
+  const milk = {
+    code: '12345678',
+    product_name: 'Mlijeko',
+    product_quantity_unit: 'ml',
+    nutriments: {
+      'energy-kcal_100g': 58,
+      proteins_100g: 3.2,
+      carbohydrates_100g: 4.7,
+      fat_100g: 2.8,
+    },
+  };
+  const product = mapOpenFoodFactsHit(milk);
+  assert.equal(product.unitType, 'ml');
+  assert.equal(product.caloriesPer100, 58);
+  assert.equal(
+    mapOpenFoodFactsHit({ ...milk, product_quantity_unit: 'g' }).unitType,
+    'g'
+  );
+  assert.equal(
+    mapOpenFoodFactsHit({ ...milk, product_quantity_unit: undefined, quantity: '1 L' }).unitType,
+    'ml'
   );
 });
 

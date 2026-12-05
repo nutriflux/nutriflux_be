@@ -252,6 +252,17 @@ const commonProducts = [
     fatPer100: 0.4,
   },
   {
+    key: 'carrot-raw',
+    name: 'Sirova mrkva',
+    aliases: ['mrkva', 'šargarepa', 'carrot'],
+    category: 'Povrće',
+    // USDA SR Legacy, NDB 11124.
+    caloriesPer100: 41,
+    proteinPer100: 0.93,
+    carbsPer100: 9.58,
+    fatPer100: 0.24,
+  },
+  {
     key: 'tomato',
     name: 'Paradajz',
     aliases: ['rajčica', 'rajcica', 'tomato'],

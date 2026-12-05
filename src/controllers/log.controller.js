@@ -9,6 +9,7 @@ const { buildSnapshotLogItem } = require('../utils/logItem');
 const { calculateFromPer100, roundNutrition, sumNutrition } = require('../utils/nutrition');
 const {
   createError,
+  ensureNumberBetween,
   ensurePositiveNumber,
   requireFields,
 } = require('../utils/validation');
@@ -34,6 +35,17 @@ const recalculateDailyLog = (log) => {
 };
 
 const findLogForDate = (userId, date) => DailyLog.findOne({ user: userId, date });
+
+const saveDailyLog = async (log) => {
+  try {
+    await log.save();
+  } catch (error) {
+    if (error.name === 'VersionError' || (error.code === 11000 && error.keyPattern?.date)) {
+      throw createError('Dnevni unos je u međuvremenu izmijenjen. Pokušaj ponovo.', 409);
+    }
+    throw error;
+  }
+};
 
 const getTodayLog = asyncHandler(async (req, res) => {
   const date = normalizeDate();
@@ -62,6 +74,10 @@ const buildProductLogItem = async ({ productId, quantity, unitType }, userId) =>
     throw createError('Product not found', 404);
   }
 
+  const productUnit = product.unitType || 'g';
+  if (unitType !== undefined && unitType !== productUnit) {
+    throw createError('Količina mora biti u jedinici proizvoda.', 400);
+  }
   const nutrition = calculateFromPer100(product, quantity);
 
   return {
@@ -69,7 +85,7 @@ const buildProductLogItem = async ({ productId, quantity, unitType }, userId) =>
     product: product._id,
     nameSnapshot: product.name,
     quantity,
-    unitType: unitType || product.unitType || 'g',
+    unitType: productUnit,
     calories: nutrition.calories,
     protein: nutrition.protein,
     carbs: nutrition.carbs,
@@ -79,7 +95,10 @@ const buildProductLogItem = async ({ productId, quantity, unitType }, userId) =>
 
 const buildRecipeLogItem = async ({ recipeId, quantity, unitType }, userId) => {
   requireFields({ recipeId, quantity }, ['recipeId', 'quantity']);
-  ensurePositiveNumber(quantity, 'quantity');
+  ensureNumberBetween(quantity, 'quantity', 0.01, 100000);
+  if (unitType !== undefined && unitType !== 'serving') {
+    throw createError('Količina jela se unosi u porcijama.', 400);
+  }
 
   const recipe = await Recipe.findOne({
     _id: recipeId,
@@ -98,7 +117,7 @@ const buildRecipeLogItem = async ({ recipeId, quantity, unitType }, userId) => {
     recipe: recipe._id,
     nameSnapshot: recipe.name,
     quantity,
-    unitType: unitType || 'serving',
+    unitType: 'serving',
     calories: roundNutrition(recipe.totalCalories * factor),
     protein: roundNutrition(recipe.totalProtein * factor),
     carbs: roundNutrition(recipe.totalCarbs * factor),
@@ -146,7 +165,7 @@ const addLogItem = asyncHandler(async (req, res) => {
 
   meal.items.push(item);
   recalculateDailyLog(log);
-  await log.save();
+  await saveDailyLog(log);
 
   res.status(201).json({
     message: 'Item added to daily log successfully',
@@ -171,7 +190,6 @@ const replaceMealItems = asyncHandler(async (req, res) => {
     throw createError('A meal cannot contain more than 100 items', 400);
   }
 
-  const snapshotItems = items.map(buildSnapshotLogItem);
   let log = await findLogForDate(req.user._id, date);
 
   if (!log) {
@@ -182,8 +200,29 @@ const replaceMealItems = asyncHandler(async (req, res) => {
     });
   }
 
-  replaceMealItemsInLog(log, mealType, snapshotItems);
-  await log.save();
+  const existingItems = log.meals.find((meal) => meal.type === mealType)?.items || [];
+  const existingItemsById = new Map(
+    existingItems.map((item) => [item._id.toString(), item])
+  );
+  const preparedItems = await Promise.all(items.map((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw createError('Stavka obroka nije ispravna.', 400);
+    }
+    if (item.itemId !== undefined) {
+      const existingItem = existingItemsById.get(item.itemId);
+      if (!existingItem) {
+        throw createError('Stavka obroka više nije dostupna. Ponovo otvori obrok.', 409);
+      }
+      existingItemsById.delete(item.itemId);
+      return existingItem;
+    }
+    if (item.itemType === 'recipe') {
+      return buildRecipeLogItem(item, req.user._id);
+    }
+    return buildSnapshotLogItem(item);
+  }));
+  replaceMealItemsInLog(log, mealType, preparedItems);
+  await saveDailyLog(log);
 
   res.json({
     message: 'Meal saved successfully',
@@ -235,7 +274,7 @@ const removeLogItem = asyncHandler(async (req, res) => {
   }
 
   recalculateDailyLog(log);
-  await log.save();
+  await saveDailyLog(log);
 
   res.json({
     message: 'Item removed from daily log successfully',

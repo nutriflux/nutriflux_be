@@ -111,6 +111,9 @@ const buildRecipeIngredients = async (ingredients, userId) => {
     }
 
     const unitType = product.unitType || 'g';
+    if (ingredient.unitType !== undefined && ingredient.unitType !== unitType) {
+      throw createError('Jedinica sastojka se promijenila. Ponovo odaberi proizvod.', 400);
+    }
     const nutrition = calculateFromPer100(product, ingredient.quantity);
 
     preparedIngredients.push({
@@ -232,7 +235,7 @@ const getExploreRecipes = asyncHandler(async (req, res) => {
   const filters = [cursorFilter(req.query.cursor)];
 
   if (feed === 'public') {
-    filters.push({ visibility: 'public' });
+    filters.push({ visibility: 'public', author: { $ne: req.user._id } });
   } else {
     const followedAuthorIds = await Follow.find({
       follower: req.user._id,
@@ -306,6 +309,16 @@ const updateRecipe = asyncHandler(async (req, res) => {
     throw createError('Samo autor može uređivati ovo jelo.', 403);
   }
 
+  const currentVisibility =
+    recipe.visibility === 'followers' ? 'following' : recipe.visibility;
+  if (normalized.visibility !== undefined &&
+      normalized.visibility !== currentVisibility) {
+    throw createError(
+      'Kada jednom postavite vidljivost jela, ne možete je više mijenjati.',
+      400
+    );
+  }
+  delete normalized.visibility;
   Object.assign(recipe, normalized);
 
   if (data.ingredients !== undefined) {
